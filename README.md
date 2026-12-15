@@ -159,6 +159,21 @@ You should not need it for your own output: the renderer knows the screen size a
 
 Each frame is written as one synchronized update (DEC mode 2026), so a terminal that supports it shows the frame whole rather than as it arrives. One that doesn't ignores the markers.
 
+### Rewriting cells rather than rows
+
+A row that changed is rewritten whole. That suits most apps, where a keystroke changes a row or two. It suits a picture less: every row of a [canvas](docs/canvas.md) changes on every frame, though most of each row does not. And on a slow terminal or link the bytes written are what set the frame rate. For those, have the renderer rewrite only the cells that differ:
+
+```js
+new Program(model, { cells: true })
+```
+
+At 200×60 the [dashboard example](examples/service-dashboard.js) then writes 35KB a frame rather than 84KB and the [earth](examples/earth.js) 72KB rather than 221KB, for about a millisecond more work on each frame.
+
+It is off unless asked for, for two reasons:
+
+- **A capture of the output holds pieces of rows.** After `n=0` becomes `n=20` the stream has a `20` in it, not an `n=20`, so a test that looks for a string in the output wants the default. With `cells: true`, assert on `model.view()`.
+- **It only applies to rows the renderer can be sure of.** A cell written at a column is in the wrong place for good if anything before it was wider than expected, so a row is rewritten by cell only when it holds nothing but text that is one cell wide in every terminal (Latin, box drawing, blocks, shapes, braille) and the colors and attributes `style` and `canvas` write. A row with an emoji, a CJK glyph or any other escape sequence in it is rewritten whole, as it always was.
+
 ## Animation
 
 To animate, re-issue `frame` from `update`. Each frame is due a period after the last one was due, so the loop neither drifts nor bunches up, and a loop that has fallen behind gets its next frame at once:

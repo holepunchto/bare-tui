@@ -2,6 +2,7 @@ const { test } = require('brittle')
 
 require('./tea')
 require('./renderer')
+require('./cells')
 require('./repaint')
 require('./commands')
 require('./components')

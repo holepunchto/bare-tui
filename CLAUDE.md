@@ -201,6 +201,12 @@ joins with the `style` helpers and can't push the layout around.
   should write the `Int32Array` directly; `set()` is a call per pixel.
 - **Colors are numbers** (`0xRRGGBB`), not the names and `#hex` strings `style`
   takes, and they are written as 24-bit color.
+- **A picture that moves wants `cells: true`.** Every row of it changes every
+  frame, and the renderer rewrites a changed row whole.
+  `new Program(model, { cells: true })` has it rewrite only the cells that
+  differ: a third to a half of the bytes, which is the frame rate on a slow
+  terminal or over ssh. A row with an emoji, a wide glyph or an escape that
+  isn't plain styling is still rewritten whole.
 
 ## Text, width, and ANSI (measure visible cells, never `.length`)
 
@@ -275,6 +281,11 @@ const program = new Program(model, { input, output, isTTY: true, width: 80, heig
   so you can't prove a line is gone by its absence from the capture. For
   current-screen assertions, snapshot `stripAnsi(model.view())` instead of the
   stream.
+- **With `cells: true` the stream is narrower still**: the cells that changed,
+  not the rows. `n=0` becoming `n=20` writes a `20`, so even "string appeared"
+  stops holding. Leave it off in a test that reads the stream — pass the option
+  through from where the app is started, not from the model — or assert on
+  `model.view()`.
 - **Mock IO by injection.** Components that touch the outside world take their
   deps as parameters (e.g. `filepicker.mock(tree)` gives an in-memory fs). Build
   your own components the same way so they're testable with zero real IO.

@@ -76,7 +76,13 @@ module.exports = class Program {
       throw new Error('tea: no output stream (not a TTY); pass opts.output')
     }
 
-    this.renderer = new Renderer(this.output, { altScreen: this.altScreen })
+    // `cells: true` rewrites only the cells of a row that changed, not the row.
+    // Fewer bytes for a moving picture or a slow link; see renderer.js for why
+    // it is not the default.
+    this.renderer = new Renderer(this.output, {
+      altScreen: this.altScreen,
+      cells: opts.cells === true
+    })
 
     // Single-consumer async message queue. send() wakes the loop.
     this._queue = []

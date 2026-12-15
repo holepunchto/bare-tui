@@ -1022,5 +1022,6 @@ module.exports = { ServiceDashboard }
 
 // `mouse: 'all'` reports the pointer moving with no button held.
 if (require.main === module) {
-  new Program(new ServiceDashboard(), { mouse: 'all' }).run()
+  // `cells`: most rows change every frame, and most of each row does not.
+  new Program(new ServiceDashboard(), { mouse: 'all', cells: true }).run()
 }
