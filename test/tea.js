@@ -74,6 +74,56 @@ test('tea lifecycle: setup, key updates, quit, restore', async (t) => {
   t.ok(out.includes('\x1b[?1049l'), 'left alternate screen on teardown')
 })
 
+test('tea: `cells` reaches the renderer, and is off without it', async (t) => {
+  // The option only matters if the Program hands it on. With it, a counter
+  // going from 0 to 1 writes the one cell that changed, at its column; without
+  // it, the row.
+  class Model {
+    constructor() {
+      this.n = 0
+    }
+    init() {
+      return null
+    }
+    update(msg) {
+      if (msg.type === 'key' && String(msg) === 'q') return [this, quit]
+      if (msg.type === 'key' && msg.name === 'up') this.n++
+      return [this, null]
+    }
+    view() {
+      return `n=${this.n} of 9`
+    }
+  }
+
+  const run = async (opts) => {
+    const input = new PassThrough()
+    const output = captureStream()
+    const program = new Program(new Model(), {
+      input,
+      output,
+      isTTY: true,
+      width: 40,
+      height: 5,
+      fps: 0,
+      ...opts
+    })
+    const done = program.run()
+    input.write(Buffer.from('\x1b[A')) // up
+    await settle()
+    input.write(Buffer.from('q'))
+    await done
+    return output.text()
+  }
+
+  const byCell = await run({ cells: true })
+  t.ok(byCell.includes('n=0 of 9'), 'the first frame is whole')
+  t.ok(byCell.includes('\x1b[1;3H1\x1b[?2026l'), 'then the cell that changed, and no more')
+  t.absent(byCell.includes('n=1'), 'so the row is not in the stream')
+
+  const byRow = await run({})
+  t.ok(byRow.includes('n=1 of 9'), 'by default the row is written whole')
+})
+
 test('tea: ctrl+c surfaces as a key (app decides to quit)', async (t) => {
   const input = new PassThrough()
   const output = captureStream()
