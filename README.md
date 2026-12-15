@@ -199,7 +199,7 @@ update(msg) {
 
 The runtime draws a message as soon as nothing else is waiting, so a frame is on the screen as its tick lands. What it limits is the rate: messages that keep arriving faster than `fps` (a Program option, 60 by default) share frames, and a burst — a paste, a batch of results — is drawn once, whole.
 
-[`examples/earth.js`](examples/earth.js) and [`examples/service-dashboard.js`](examples/service-dashboard.js) draw a full screen of pixels this way, at 30 and 60 frames a second.
+[`examples/earth.js`](examples/earth.js) and [`examples/service-dashboard.js`](examples/service-dashboard.js) draw a full screen of pixels this way, at 60 frames a second.
 
 ## Key, mouse & focus input
 
