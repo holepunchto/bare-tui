@@ -263,7 +263,7 @@ Runnable, one per concept, in [`examples/`](examples):
 
 `counter` · `form` · `controls` · `list` · `table` · `dashboard` · `pager` ·
 `progress` · `paginator` · `mouse` · `textarea` · `timer` · `filepicker` ·
-`claude-code`
+`claude-code` · `earth` · `service-dashboard`
 
 ```sh
 bare examples/dashboard.js
