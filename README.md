@@ -325,10 +325,7 @@ bare-build --format executable --name earth --out build examples/earth.js
 ./build/linux-x64/earth
 ```
 
-It is written to a directory named after the host it was built for, here `linux-x64`; bare-build's README covers the other hosts and formats. Every example builds this way, and so does an app of your own. Two things to know for that:
-
-- **The entry has to start the Program itself.** In an executable the main module is the bundle the app was packed into, so a start behind `if (require.main === module)` never runs: the build succeeds, and the executable draws nothing and exits. End the entry with `new Program(model).run()`.
-- **bare-build packs every module the app could load**, which includes the `bare-fs` and `bare-path` that [`filepicker`](docs/filepicker.md) loads when it isn't given its own. Install both beside bare-tui (`npm i bare-fs bare-path`), or, in an app with no file picker, have bare-build leave them out: `--defer bare-fs --defer bare-path`.
+It is written to a directory named after the host it was built for, here `linux-x64`; bare-build's README covers the other hosts and formats. Every example builds this way, and so does an app of your own. 
 
 ## Building your own component
 
