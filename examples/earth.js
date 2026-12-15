@@ -11,17 +11,16 @@
 // Copyright 2026 Vercel, Inc., Apache-2.0. What changed is everything around
 // it, because bare-tui draws differently:
 //
-//   - A view is a string, not a grid of cells, so the example keeps its own
-//     picture: two pixels to a cell (▀, upper pixel as the foreground, lower as
-//     the background), a layer of text over it for the panels, and one string
-//     per row made from both.
+//   - The picture is a `canvas` component, two pixels to a cell. The shader
+//     writes a color straight into its pixels, and the panels are text over
+//     them.
 //   - The picture is made in update(), once per tick, and view() only returns
 //     it. view() runs for every Msg that is drawn, changed anything or not.
 //   - The frame clock is a Cmd: `frame`, re-issued after each tick. The scene
 //     moves by the time between two ticks, not by how many there were.
 //   - A terminal says when a key goes down, never when it comes up, so an
 //     arrow counts as held for a moment after its last press or repeat.
-const { Program, quit, frame, key, style } = require('..')
+const { Program, quit, frame, key, style, canvas } = require('..')
 
 // Land, in bands of 5° from the north pole: the longitudes each stretch of it runs between.
 const LAND = [
@@ -409,27 +408,18 @@ function arc(from, to, progress) {
   }
 }
 
-// ── the picture, as text ───────────────────────────────────────────────────
+// ── the text over the picture ──────────────────────────────────────────────
 
-const CSI = '\x1b['
-const RESET = CSI + '0m'
-// 0 to 255 as text, so a color costs three lookups rather than three conversions.
-const BYTE = Array.from({ length: 256 }, (_, n) => String(n))
-
-function channels(color) {
-  return BYTE[color >> 16] + ';' + BYTE[(color >> 8) & 255] + ';' + BYTE[color & 255]
-}
-
-// The text layer's styles, as SGR parameters. The stage paints its own black, so
-// the text over it names its colors too rather than trusting the terminal's.
-const pen = (hex, bold) => (bold ? '1;' : '') + '38;2;' + channels(parseInt(hex.slice(1), 16))
-const MUTED = pen('#7d8590')
-const PLAIN = pen('#c9d1d9')
-const BOLD = pen('#f0f6fc', true)
-const SKY = pen('#7cc4ff')
-const DUSK = pen('#4b62c4')
-const SUNLIT = pen('#ffd27a')
-const MOONLIT = pen('#6d7fd6')
+// The stage paints its own black, so the text over it stands on black too
+// rather than on whatever the terminal's ground is.
+const pen = (fg, bold = false) => ({ fg, bg: 0x000000, bold })
+const MUTED = pen(0x7d8590)
+const PLAIN = pen(0xc9d1d9)
+const BOLD = pen(0xf0f6fc, true)
+const SKY = pen(0x7cc4ff)
+const DUSK = pen(0x4b62c4)
+const SUNLIT = pen(0xffd27a)
+const MOONLIT = pen(0x6d7fd6)
 
 // A cell filled from the left by one to seven eighths, and from the bottom by one to eight.
 const EIGHTHS = ['▏', '▎', '▍', '▌', '▋', '▊', '▉']
@@ -479,15 +469,12 @@ class Earth {
     this._frames = 0
     this._since = null
 
-    // The stage: the pixels' colors, the text over them, and the rows they
-    // make. Empty until the first resize says how big it is.
+    // The stage: the picture, the light over it, and the string they make.
+    // Empty until the first resize says how big it is.
     this.columns = 0
     this.lines = 0
-    this.pixels = new Int32Array(0)
+    this.canvas = canvas.create()
     this.glow = new Float32Array(0)
-    this.glyph = []
-    this.inks = []
-    this.rows = []
     this.frame = ''
   }
 
@@ -570,12 +557,8 @@ class Earth {
     const chrome = style.height(this._header()) + style.height(this._footer())
     this.columns = this.width
     this.lines = Math.max(1, this.height - chrome)
-    const cells = this.columns * this.lines
-    this.pixels = new Int32Array(cells * 2)
-    this.glow = new Float32Array(cells * 2)
-    this.glyph = new Array(cells).fill('')
-    this.inks = new Array(cells).fill('')
-    this.rows = new Array(this.lines).fill('')
+    this.canvas.setSize(this.columns, this.lines)
+    this.glow = new Float32Array(this.canvas.pixels.length)
   }
 
   _header() {
@@ -596,7 +579,7 @@ class Earth {
   }
 
   // Makes the picture for the state as it stands: the light over it, a color
-  // for every pixel, the text on top, then a string for each row.
+  // for every pixel, the text on top, then the string of it all.
   _draw() {
     if (this.lines === 0) return
     const wide = this.columns >= 120
@@ -631,34 +614,22 @@ class Earth {
       }
     }
 
-    const pixels = this.pixels
+    // Straight into the canvas's pixels: a call for each would be felt here.
+    this.canvas.clear()
+    const pixels = this.canvas.pixels
     for (let y = 0, index = 0; y < height; y++) {
       for (let x = 0; x < width; x++, index++) pixels[index] = shade(x, y, seconds)
     }
 
-    this.glyph.fill('')
     if (wide) this._panels(seconds)
-    for (let line = 0; line < this.lines; line++) this.rows[line] = this._row(line)
-    this.frame = this._header() + '\n' + this.rows.join('\n') + '\n' + this._footer()
-  }
-
-  // Writes on the text layer, from a cell rightward. What falls off the stage is dropped.
-  _text(x, y, text, ink) {
-    if (y < 0 || y >= this.lines) return
-    for (const char of text) {
-      if (x >= 0 && x < this.columns) {
-        this.glyph[y * this.columns + x] = char
-        this.inks[y * this.columns + x] = ink
-      }
-      x++
-    }
+    this.frame = this._header() + '\n' + this.canvas.view() + '\n' + this._footer()
   }
 
   // The regions down the right, the totals down the left.
   _panels(seconds) {
     const x = this.columns - 37
     const top = Math.max(1, (this.lines - REGIONS.length * 2 - 2) >> 1)
-    this._text(x, top, 'Regions', MUTED)
+    this.canvas.text(x, top, 'Regions', MUTED)
     this.sunlit = 0
     REGIONS.forEach(([name], index) => {
       const y = top + 2 + index * 2
@@ -669,21 +640,21 @@ class Earth {
       const up = x1 * SUN_X + y2 * SUN_Y + at.facing * SUN_Z > 0
       if (up) this.sunlit++
       const share = 0.55 + 0.4 * Math.sin(this.time / (1900 + index * 310) + index * 1.7)
-      this._text(x, y, up ? '●' : '○', up ? SUNLIT : MOONLIT)
-      this._text(x + 2, y, name, at.facing > 0 ? BOLD : PLAIN)
+      this.canvas.text(x, y, up ? '●' : '○', up ? SUNLIT : MOONLIT)
+      this.canvas.text(x + 2, y, name, at.facing > 0 ? BOLD : PLAIN)
       this._meter(x + 17, y, 11, share, up ? SKY : DUSK)
-      this._text(x + 29, y, count(140 + share * 1100), MUTED)
+      this.canvas.text(x + 29, y, count(140 + share * 1100), MUTED)
     })
 
     const left = 3
     const y = Math.max(1, (this.lines - 14) >> 1)
-    this._text(left, y, 'Requests / s', MUTED)
-    this._text(left, y + 1, count(this.total), BOLD)
+    this.canvas.text(left, y, 'Requests / s', MUTED)
+    this.canvas.text(left, y + 1, count(this.total), BOLD)
     this._sparkline(left, y + 3, 26, 3, this.served, 33000, SKY)
-    this._text(left, y + 8, 'In daylight', MUTED)
-    this._text(left, y + 9, `${this.sunlit} of ${REGIONS.length} regions`, BOLD)
-    this._text(left, y + 11, 'Median latency', MUTED)
-    this._text(left, y + 12, `${(27 + 3 * Math.sin(seconds / 5)).toFixed(1)} ms`, BOLD)
+    this.canvas.text(left, y + 8, 'In daylight', MUTED)
+    this.canvas.text(left, y + 9, `${this.sunlit} of ${REGIONS.length} regions`, BOLD)
+    this.canvas.text(left, y + 11, 'Median latency', MUTED)
+    this.canvas.text(left, y + 12, `${(27 + 3 * Math.sin(seconds / 5)).toFixed(1)} ms`, BOLD)
   }
 
   // A bar filled from the left to `value`, 0 to 1, in eighths of a cell.
@@ -692,9 +663,9 @@ class Earth {
     const full = eighths >> 3
     const part = eighths & 7
     for (let column = 0; column < columns; column++) {
-      if (column < full) this._text(x + column, y, '█', ink)
-      else if (column === full && part) this._text(x + column, y, EIGHTHS[part - 1], ink)
-      else this._text(x + column, y, '░', MUTED)
+      if (column < full) this.canvas.text(x + column, y, '█', ink)
+      else if (column === full && part) this.canvas.text(x + column, y, EIGHTHS[part - 1], ink)
+      else this.canvas.text(x + column, y, '░', MUTED)
     }
   }
 
@@ -708,68 +679,10 @@ class Earth {
     shown.forEach((value, column) => {
       let eighths = Math.round(((value - min) / range) * lines * 8)
       for (let line = lines - 1; line >= 0 && eighths > 0; line--) {
-        this._text(first + column, y + line, BARS[Math.min(8, eighths) - 1], ink)
+        this.canvas.text(first + column, y + line, BARS[Math.min(8, eighths) - 1], ink)
         eighths -= 8
       }
     })
-  }
-
-  // One row of the stage as a string: text where the text layer has any, and
-  // elsewhere two pixels to the cell. A color is only named when it differs
-  // from the one in force, so a run of black space costs a byte a cell — but
-  // nothing carries over from the row above, because the renderer rewrites
-  // rows one at a time, in any order.
-  _row(line) {
-    const columns = this.columns
-    const pixels = this.pixels
-    const cell = line * columns
-    const upper = line * 2 * columns
-    const lower = upper + columns
-    let out = ''
-    let fg = -1 // the colors in force, -1 for not known
-    let bg = -1
-    let written = null // the text style in force, null among the pixels
-    for (let x = 0; x < columns; x++) {
-      const char = this.glyph[cell + x]
-      if (char) {
-        const ink = this.inks[cell + x]
-        if (ink !== written) {
-          out += CSI + '0;' + ink + ';48;2;0;0;0m'
-          written = ink
-        }
-        out += char
-        continue
-      }
-      const above = pixels[upper + x]
-      const below = pixels[lower + x]
-      let sgr = ''
-      if (written !== null) {
-        sgr = '0'
-        written = null
-        fg = -1
-        bg = -1
-      }
-      if (above === below) {
-        // One color for the whole cell: a space on that background says it,
-        // and leaves the foreground as it was.
-        if (bg !== above) {
-          sgr += (sgr ? ';' : '') + '48;2;' + channels(above)
-          bg = above
-        }
-        out += sgr ? CSI + sgr + 'm ' : ' '
-        continue
-      }
-      if (fg !== above) {
-        sgr += (sgr ? ';' : '') + '38;2;' + channels(above)
-        fg = above
-      }
-      if (bg !== below) {
-        sgr += (sgr ? ';' : '') + '48;2;' + channels(below)
-        bg = below
-      }
-      out += sgr ? CSI + sgr + 'm▀' : '▀'
-    }
-    return out + RESET
   }
 
   // Only returns what update() left: the picture is not made here.
