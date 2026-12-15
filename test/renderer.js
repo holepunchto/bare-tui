@@ -21,6 +21,7 @@ const { test } = require('brittle')
 const Renderer = require('../renderer')
 const ansi = require('../ansi')
 const { style } = require('../style')
+const { Screen } = require('./helpers/screen')
 
 // The renderer only ever calls out.write(string), so a synchronous sink keeps
 // the assertions immediate — a real stream would queue the write past the
@@ -190,6 +191,38 @@ test('renderer: a line wider than the screen is trimmed by visible cells', (t) =
   r.clear()
   r.render('漢字漢字漢字漢字') // 8 glyphs, 16 cells
   t.is(style.width(out.text().split(ansi.eraseLineEnd)[1]), 10, 'wide glyphs counted as two')
+})
+
+test('renderer: a repaint does not erase the corner it has just drawn', (t) => {
+  // After a glyph in the last column the cursor stays on it, and in alacritty
+  // an erase to the end of the screen from there takes that cell with it. So
+  // what is below the frame is wiped from the next row, and a frame that fills
+  // the screen is followed by no erase at all.
+  const out = captureStream()
+  const r = new Renderer(out, { altScreen: false })
+  r.resize(4, 3)
+
+  r.render('abcd\nefgh\nijkl')
+  t.ok(out.text().endsWith('ijkl' + ansi.endSync), 'nothing after a frame as tall as the screen')
+
+  out.reset()
+  r.clear()
+  r.render('abcd\nefgh')
+  const below = ansi.cursorTo(2, 0) + ansi.eraseDisplayEnd
+  t.ok(out.text().endsWith('efgh' + below + ansi.endSync), 'a shorter one wipes from the row below')
+
+  // What that leaves on a screen with something on it already.
+  for (const view of ['abcd\nefgh\nijkl', 'abcd\nefgh', 'abcd']) {
+    const screen = new Screen(4, 3).resize(4, 3, '#')
+    const onto = new Renderer({ write: (data) => screen.feed(data) }, { altScreen: false })
+    onto.resize(4, 3)
+    onto.render(view)
+    t.alike(
+      screen.text(),
+      (view + '\n\n').split('\n').slice(0, 3),
+      'every cell of it, and no debris'
+    )
+  }
 })
 
 test('renderer: resize() re-fits the frame and repaints', (t) => {

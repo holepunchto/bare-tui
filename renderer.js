@@ -104,7 +104,17 @@ module.exports = class Renderer {
         s += ansi.eraseLineEnd + this._whole(lines[i])
         if (i < lines.length - 1) s += '\r\n'
       }
-      s += ansi.eraseDisplayEnd
+      // Wipe whatever is below the frame — from the start of the next row, not
+      // from where the last one ended. After a glyph in the last column the
+      // cursor is still on it, and an erase from there takes that cell too (in
+      // alacritty, for one): a frame as wide as the screen would lose its
+      // bottom right corner on every repaint. A frame as tall as the screen
+      // has nothing below it to wipe.
+      if (this.height <= 0) {
+        s += ansi.eraseDisplayEnd
+      } else if (lines.length < this.height) {
+        s += ansi.cursorTo(lines.length, 0) + ansi.eraseDisplayEnd
+      }
     } else {
       // Diff: touch only changed rows. Compare the untrimmed text — _fit is a
       // pure function of (line, width) and a width change clears lastLines, so

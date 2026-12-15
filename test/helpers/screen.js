@@ -109,9 +109,11 @@ class Screen {
           if (this.x >= this.width) throw new Error('erased a line from past its edge')
           this._erase(this.y * this.width + this.x, (this.y + 1) * this.width)
         } else if (final === 'J' && params === '') {
-          // From past the edge a terminal erases the last cell written or
-          // nothing, depending on the terminal. Nothing, here.
-          this._erase(this.y * this.width + this.x, this.width * this.height)
+          // After a glyph in the last column the cursor is still on it, and
+          // this erase takes it too: alacritty does that, and a frame must not
+          // depend on being shown by a terminal that doesn't.
+          const x = Math.min(this.x, this.width - 1)
+          this._erase(this.y * this.width + x, this.width * this.height)
         } else if ((final === 'h' || final === 'l') && params === '?2026') {
           // a synchronized update: nothing to show for it
         } else {
