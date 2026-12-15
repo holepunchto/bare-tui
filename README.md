@@ -325,7 +325,7 @@ bare-build --format executable --name earth --out build examples/earth.js
 ./build/linux-x64/earth
 ```
 
-It is written to a directory named after the host it was built for, here `linux-x64`; bare-build's README covers the other hosts and formats. Every example builds this way, and so does an app of your own. 
+It is written to a directory named after the host it was built for, here `linux-x64`; bare-build's README covers the other hosts and formats. Every example builds this way, and so does an app of your own.
 
 ## Building your own component
 
