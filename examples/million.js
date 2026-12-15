@@ -535,9 +535,7 @@ class Million {
   }
 }
 
-module.exports = { Million, Log, Filter, findMatch }
-
 // `cells`: a log that scrolls changes every row, but a row is mostly the same
 // columns of the same things, and scrolled up only the count in the footer
 // moves. By cell that is 3KB a frame for 4KB, and 0.03KB for 0.24KB.
-if (require.main === module) new Program(new Million(), { cells: true }).run()
+new Program(new Million(), { cells: true }).run()

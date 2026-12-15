@@ -81,5 +81,4 @@ function indent(block, n) {
   return block.split('\n').map((l) => pad + l)
 }
 
-module.exports = { Settings }
-if (require.main === module) new Program(new Settings()).run()
+new Program(new Settings()).run()

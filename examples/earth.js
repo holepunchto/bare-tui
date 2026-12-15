@@ -691,7 +691,5 @@ class Earth {
   }
 }
 
-module.exports = { Earth }
-
 // `cells`: every row of the globe changes every frame, but only a third of each.
-if (require.main === module) new Program(new Earth(), { cells: true }).run()
+new Program(new Earth(), { cells: true }).run()

@@ -841,6 +841,4 @@ class App {
   }
 }
 
-// Exported so it can be driven headlessly in a test; runs when invoked direct.
-module.exports = { App }
-if (require.main === module) new Program(new App(), { mouse: true }).run()
+new Program(new App(), { mouse: true }).run()
