@@ -434,7 +434,7 @@ const TITLE =
   style().faint(true).render('requests between regions')
 const KEYS = '  ←→ turn · space pauses · q quits'
 
-const FPS = 30
+const FPS = 60
 // How fast the globe turns: by itself, and with an arrow held. Radians a millisecond.
 const SPIN = 0.00005
 const STEER = 0.0016
@@ -482,7 +482,7 @@ class Earth {
     return this._tick()
   }
 
-  // The frame clock: the next frame is due a thirtieth of a second after the
+  // The frame clock: the next frame is due a sixtieth of a second after the
   // last was due, or at once if drawing has fallen behind.
   _tick() {
     return frame(FPS, (date) => ({ type: 'earth.tick', at: date.getTime() }))
