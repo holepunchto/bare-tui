@@ -104,6 +104,32 @@ Other Cmd notes:
 - Errors thrown in a Cmd arrive as `{ type: 'error', error }` — handle them in
   `update` rather than letting the loop crash.
 
+## Animation
+
+A frame clock is a re-issued `every`. It ticks on wall-clock boundaries, once
+per period, so it neither drifts nor bunches up behind a slow frame:
+
+```js
+_tick() {
+  return every(1000 / 60, (date) => ({ type: 'app.frame', at: date.getTime() }))
+}
+```
+
+- **Move the scene by elapsed time, not by tick count.** Ticks run late (a slow
+  frame, a busy terminal) and are skipped whole once the loop is a period
+  behind. Advance by `msg.at - this.last`, and clamp it (100ms is plenty) so a
+  `suspend` or a stopped process doesn't play out all at once on return.
+- **Make the picture in `update`, and have `view` return the string.** `view()`
+  runs for every Msg that gets a frame, including the ones that changed
+  nothing. Rebuilding a screen of pixels there, or even re-joining its rows,
+  is paid on every keystroke and pointer report.
+- **Leave `fps` alone.** The Program draws a Msg the moment nothing else is
+  queued and holds back only what arrives within a frame of the last, so a
+  60Hz tick gets all 60 of its frames. `fps: 0` is for tests: it renders once
+  per Msg, so a paste of 250 characters is 250 full renders.
+- **A loop you can stop needs the run id** from the section above: `every`
+  can't be cancelled, so the tick in flight when you pause still lands.
+
 ## Layout that survives the diff renderer
 
 The renderer only repaints lines that changed, and components like `viewport`
@@ -240,6 +266,10 @@ Now a test can `require` it, construct `App`, and drive it with injected streams
 ## Quick gotcha checklist
 
 - Side effects in `view()` → flicker. Compute in `update`.
+- `fps: 0` outside a test → every Msg pays a full render, and a paste stalls an
+  animation. The default already draws a lone Msg at once.
+- An animation stepped by tick count → it runs slow whenever frames are late or
+  skipped. Step it by the time between ticks.
 - Async result applied after cancel → ghost state. Use a run id, captured at
   issue time.
 - `.length`/`.slice` on styled strings → broken layout. Use `style.width` /

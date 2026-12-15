@@ -156,6 +156,31 @@ The runtime already repaints on its own whenever the window is resized, after a 
 
 You should not need it for your own output: the renderer knows the screen size and fits every frame to it, dropping rows past the last one and trimming lines to the visible width (measured in cells, so ANSI escapes and wide glyphs are counted correctly). That matters because a frame one row too tall scrolls the terminal, and every absolute cursor move after that addresses the wrong row — permanently. If content is disappearing off the bottom or right, your layout is bigger than the terminal; measure it with `style.height` / `style.width` rather than counting lines by hand.
 
+## Animation
+
+The runtime draws a message as soon as nothing else is waiting, and holds one back only if a frame went out less than a frame ago — 60 a second by default, set with the `fps` option. A burst (a paste, a batch of results) is drawn once, whole.
+
+To animate, re-issue `every` as a frame clock. It ticks on wall-clock boundaries, once per period, so it doesn't drift, and it hands you the time to move the scene by:
+
+```js
+const frame = () => every(1000 / 60, (date) => ({ type: 'frame', at: date.getTime() }))
+
+init() {
+  return frame()
+}
+update(msg) {
+  if (msg.type === 'frame') {
+    this.advance(Math.min(100, msg.at - this.last)) // by elapsed time, not tick count
+    this.last = msg.at
+    this.frame = this.draw() // make the picture here; view() just returns it
+    return [this, frame()]
+  }
+  ...
+}
+```
+
+[`examples/earth.js`](examples/earth.js) and [`examples/service-dashboard.js`](examples/service-dashboard.js) draw a full screen of pixels this way, at 30 and 60 frames a second.
+
 ## Key, mouse & focus input
 
 Keys arrive as `{ type: 'key' }` messages (a `KeyMsg`). Match them with `key.matches`, which is null- and type-safe. A chord is compared whole — `'up'` does not match `ctrl+up` — and `esc`/`escape`, `enter`/`return` are aliases:

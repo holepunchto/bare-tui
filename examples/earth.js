@@ -15,13 +15,13 @@
 //     picture: two pixels to a cell (▀, upper pixel as the foreground, lower as
 //     the background), a layer of text over it for the panels, and one string
 //     per row made from both.
-//   - The picture is made in update(), once per tick, and view() only joins the
-//     rows it left. view() can run more often than the state changes.
-//   - The model's tick is the frame clock, so the Program is run with `fps: 0`
-//     and draws each update as it lands instead of waiting on a second clock.
+//   - The picture is made in update(), once per tick, and view() only returns
+//     it. view() runs for every Msg that is drawn, changed anything or not.
+//   - The frame clock is a Cmd: `every`, re-issued after each tick. The scene
+//     moves by the time between two ticks, not by how many there were.
 //   - A terminal says when a key goes down, never when it comes up, so an
 //     arrow counts as held for a moment after its last press or repeat.
-const { Program, quit, key, style } = require('..')
+const { Program, quit, every, key, style } = require('..')
 
 // Land, in bands of 5° from the north pole: the longitudes each stretch of it runs between.
 const LAND = [
@@ -466,7 +466,6 @@ class Earth {
     this.speed = SPIN
     this.time = 0 // the scene's clock, in milliseconds
     this.last = null // when the last tick fired
-    this.due = null // when the next one should
     this.left = -1 // until when, on the scene's clock, each arrow counts as held
     this.right = -1
 
@@ -490,26 +489,18 @@ class Earth {
     this.glyph = []
     this.inks = []
     this.rows = []
+    this.frame = ''
   }
 
   init() {
     return this._tick()
   }
 
-  // The next frame. Frames are due a fixed step apart, counted from when the
-  // last was due rather than when it fired, so a timer that runs late doesn't
-  // slow every frame after it. If drawing has fallen behind, the next is due at
-  // once. A Cmd is only a function, so this one reads the clock when the
-  // runtime calls it — after the frame is on the screen — rather than now.
+  // The frame clock. `every` fires on the next thirtieth of a second by the
+  // wall clock, so re-issuing it after each tick neither drifts nor lets one
+  // slow frame delay the rest: a tick that has been missed is simply skipped.
   _tick() {
-    const now = this.last ?? Date.now()
-    this.due = this.due === null ? now + FRAME : Math.max(now, this.due + FRAME)
-    const due = this.due
-    return () =>
-      new Promise((resolve) => {
-        const wait = Math.max(1, Math.min(FRAME, due - Date.now()))
-        setTimeout(() => resolve({ type: 'earth.tick', at: Date.now() }), wait)
-      })
+    return every(FRAME, (date) => ({ type: 'earth.tick', at: date.getTime() }))
   }
 
   update(msg) {
@@ -561,7 +552,7 @@ class Earth {
     if (this.served.length > 120) this.served.shift()
   }
 
-  // Frames drawn in the last second.
+  // Ticks in the last second. Each is drawn, so these are the frames too.
   _count(now) {
     if (this._since === null) {
       this._since = now
@@ -650,6 +641,7 @@ class Earth {
     this.glyph.fill('')
     if (wide) this._panels(seconds)
     for (let line = 0; line < this.lines; line++) this.rows[line] = this._row(line)
+    this.frame = this._header() + '\n' + this.rows.join('\n') + '\n' + this._footer()
   }
 
   // Writes on the text layer, from a cell rightward. What falls off the stage is dropped.
@@ -782,17 +774,12 @@ class Earth {
     return out + RESET
   }
 
-  // Only joins what update() left: the picture is not made here.
+  // Only returns what update() left: the picture is not made here.
   view() {
-    if (this.rows.length === 0) return ''
-    return this._header() + '\n' + this.rows.join('\n') + '\n' + this._footer()
+    return this.frame
   }
 }
 
 module.exports = { Earth }
 
-// The model keeps the time, so the Program doesn't: fps 0 draws each update as
-// it lands. Under the default 60fps frame timer a picture that takes longer
-// than a frame to make is still waiting to be drawn when the next tick lands,
-// and every other one is thrown away unseen.
-if (require.main === module) new Program(new Earth(), { fps: 0 }).run()
+if (require.main === module) new Program(new Earth()).run()

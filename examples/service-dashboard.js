@@ -22,8 +22,8 @@
 //     once per tick. view() returns the string that left.
 //   - The pointer arrives as mouse Msgs (`mouse: 'all'`, for motion with no
 //     button held). They only say where it is; the next tick draws it.
-//   - The model's tick is the frame clock, so the Program runs with `fps: 0`.
-const { Program, quit, key } = require('..')
+//   - The frame clock is a Cmd: `every`, re-issued after each tick.
+const { Program, quit, every, key } = require('..')
 
 // ── the canvas ─────────────────────────────────────────────────────────────
 //
@@ -533,7 +533,6 @@ class ServiceDashboard {
     this.time = 0 // the scene's clock, in milliseconds
     this.delta = 0 // how much of it the frame being drawn stands for
     this.last = null // when the last tick fired
-    this.due = null // when the next one should
     this.fps = 0
     this._frames = 0
     this._since = null
@@ -602,20 +601,11 @@ class ServiceDashboard {
     return this._tick()
   }
 
-  // The next frame. Frames are due a fixed step apart, counted from when the
-  // last was due rather than when it fired, so a timer that runs late doesn't
-  // slow every frame after it. If drawing has fallen behind, the next is due at
-  // once. The Cmd reads the clock when the runtime calls it, after the frame is
-  // on the screen, rather than now.
+  // The frame clock. `every` fires on the next sixtieth of a second by the
+  // wall clock, so re-issuing it after each tick neither drifts nor lets one
+  // slow frame delay the rest: a tick that has been missed is simply skipped.
   _tick() {
-    const now = this.last ?? Date.now()
-    this.due = this.due === null ? now + FRAME : Math.max(now, this.due + FRAME)
-    const due = this.due
-    return () =>
-      new Promise((resolve) => {
-        const wait = Math.max(1, Math.min(FRAME, due - Date.now()))
-        setTimeout(() => resolve({ type: 'dashboard.tick', at: Date.now() }), wait)
-      })
+    return every(FRAME, (date) => ({ type: 'dashboard.tick', at: date.getTime() }))
   }
 
   update(msg) {
@@ -645,7 +635,7 @@ class ServiceDashboard {
     return [this, null]
   }
 
-  // Frames drawn in the last second.
+  // Ticks in the last second. Each is drawn, so these are the frames too.
   _count(now) {
     if (this._since === null) {
       this._since = now
@@ -1188,8 +1178,7 @@ class ServiceDashboard {
 
 module.exports = { ServiceDashboard, Canvas }
 
-// The model keeps the time, so the Program doesn't: fps 0 draws each update as
-// it lands. `mouse: 'all'` reports the pointer moving with no button held.
+// `mouse: 'all'` reports the pointer moving with no button held.
 if (require.main === module) {
-  new Program(new ServiceDashboard(), { fps: 0, mouse: 'all' }).run()
+  new Program(new ServiceDashboard(), { mouse: 'all' }).run()
 }
