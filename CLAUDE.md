@@ -207,6 +207,12 @@ joins with the `style` helpers and can't push the layout around.
   differ: a third to a half of the bytes, which is the frame rate on a slow
   terminal or over ssh. A row with an emoji, a wide glyph or an escape that
   isn't plain styling is still rewritten whole.
+- **Then fewer colors, if it is still too much.** A glow or a slow gradient is
+  a new color in every cell on every frame. `canvas.create({ levels: 32 })`
+  writes 32 shades a channel rather than 256, so most of those cells stay put:
+  less than half the bytes again. It changes the picture slightly (long dark
+  gradients band; `dither: true` trades that for a fine pattern), so decide it
+  by looking. Dither only together with `cells: true`.
 
 ## Text, width, and ANSI (measure visible cells, never `.length`)
 

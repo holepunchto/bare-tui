@@ -434,3 +434,108 @@ test('canvas: the view keeps its shape under anything', (t) => {
   }
   t.pass('300 canvases, every row and every stretch of one the width it should be')
 })
+
+// ── fewer colors ───────────────────────────────────────────────────────────
+
+// The color each pixel is written in, row by row of pixels.
+function written(picture) {
+  const rows = []
+  for (const cells of read(picture.view())) {
+    const upper = []
+    const lower = []
+    for (const cell of cells) {
+      if (cell.glyph === ' ') {
+        upper.push(cell.bg)
+        lower.push(cell.bg)
+      } else if (cell.glyph === '▀') {
+        upper.push(cell.fg)
+        lower.push(cell.bg)
+      } else {
+        upper.push(cell.bg)
+        lower.push(cell.fg)
+      }
+    }
+    rows.push(upper, lower)
+  }
+  return rows
+}
+
+// A channel, as the nearest of `levels` shades.
+const nearest = (value, levels) =>
+  Math.round((Math.round((value * (levels - 1)) / 255) * 255) / (levels - 1))
+
+test('canvas: colors are written as given, unless fewer are asked for', (t) => {
+  const exact = canvas.create({ width: 3, height: 1 }).fill(0, 0, 3, 2, 0x123456)
+  t.alike(written(exact)[0], [0x123456, 0x123456, 0x123456], 'every one of the 24 bits')
+
+  const fewer = canvas.create({ width: 3, height: 2, levels: 32 })
+  fewer.fill(0, 0, 3, 2, 0x123456).set(0, 0, 0x000000).set(1, 0, 0xffffff)
+  const to = rgb(nearest(0x12, 32), nearest(0x34, 32), nearest(0x56, 32))
+  t.is(to, 0x103152, 'the nearest of 32 shades a channel')
+  t.alike(written(fewer)[0], [0x000000, 0xffffff, to], 'black and white are on a level already')
+  t.alike(written(fewer)[1], [to, to, to])
+  t.alike(written(fewer)[2], [NONE, NONE, NONE], 'and what is not a color is left alone')
+  t.is(fewer.pixel(2, 0), 0x123456, 'the pixels keep what they were given')
+
+  fewer.text(0, 0, 'ab', { fg: 0x123456, bg: 0x654321 }).text(2, 0, 'c', { fg: 0x123456 })
+  const [a, , c] = read(fewer.view())[0]
+  t.is(a.fg, 0x123456, 'an ink is written as given')
+  t.is(a.bg, 0x654321, 'and so is its ground')
+  t.is(c.bg, to, 'text with no ground stands on the picture as it is written')
+
+  fewer.levels = 256
+  t.is(written(fewer)[1][2], 0x123456, 'and it can be changed back')
+})
+
+test('canvas: with fewer colors a shade that drifts stays where it is', (t) => {
+  const view = (levels, color) =>
+    canvas.create({ width: 6, height: 2, levels }).fill(0, 0, 6, 4, color).view()
+  t.not(view(256, 0x808080), view(256, 0x818283), 'a new color is a new picture')
+  t.is(view(32, 0x808080), view(32, 0x818283), 'unless both land on the same level')
+  t.not(view(32, 0x808080), view(32, 0x909090), 'which a real change does not')
+})
+
+test('canvas: a dither keeps the shade between two levels', (t) => {
+  // Two levels, the harshest case: every pixel is black or white.
+  const share = (color, dither) => {
+    const picture = canvas.create({ width: 8, height: 4, levels: 2, dither })
+    picture.fill(0, 0, 8, 8, color)
+    const pixels = written(picture).flat()
+    t.ok(
+      pixels.every((c) => c === 0x000000 || c === 0xffffff),
+      'only the two'
+    )
+    t.is(picture.view(), picture.view(), 'and the same ones each time')
+    return pixels.filter((c) => c === 0xffffff).length / pixels.length
+  }
+  t.is(share(0x808080, false), 1, 'undithered, mid grey rounds up everywhere')
+  t.is(share(0x404040, false), 0, 'and a darker one down')
+  t.is(share(0x808080, true), 0.5, 'dithered, half the pixels of mid grey are white')
+  t.is(share(0x404040, true), 0.25, 'and a quarter of a quarter grey')
+  t.is(share(0xffffff, true), 1, 'a color on a level is flat')
+  t.is(share(0x000000, true), 0)
+})
+
+test('canvas: the dither goes by where a pixel is, not by what is asked for', (t) => {
+  const picture = canvas.create({ width: 12, height: 3, levels: 4, dither: true })
+  for (let x = 0; x < 12; x++) picture.fill(x, 0, 1, 6, rgb(x * 20, 255 - x * 20, 90))
+  picture.text(4, 1, 'mid', { fg: WHITE })
+  const whole = read(picture.view())
+  for (let line = 0; line < 3; line++) {
+    t.is(style.width(picture.row(line)), 12)
+    const part = read(picture.row(line, 3, 9))[0]
+    t.alike(part.map(shown), whole[line].slice(3, 9).map(shown), 'part of row ' + line)
+  }
+})
+
+test('canvas: a number of levels that makes no sense is taken as one that does', (t) => {
+  const at = (levels) =>
+    written(canvas.create({ width: 1, height: 1, levels }).fill(0, 0, 1, 2, 0x5a6b7c))[0][0]
+  t.is(at(undefined), 0x5a6b7c)
+  t.is(at(0), 0x5a6b7c)
+  t.is(at(1000), 0x5a6b7c, 'no more than the 256 there are')
+  t.is(at(1), 0x000000, 'no fewer than two')
+  t.is(at(-5), 0x000000)
+  t.is(at(32.9), at(32), 'and a whole number of them')
+  t.is(at('many'), 0x5a6b7c)
+})

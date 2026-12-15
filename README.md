@@ -167,7 +167,7 @@ A row that changed is rewritten whole. That suits most apps, where a keystroke c
 new Program(model, { cells: true })
 ```
 
-At 200×60 the [dashboard example](examples/service-dashboard.js) then writes 35KB a frame rather than 84KB and the [earth](examples/earth.js) 72KB rather than 221KB, for about a millisecond more work on each frame.
+At 200×60 the [dashboard example](examples/service-dashboard.js) then writes 35KB a frame rather than 84KB and the [earth](examples/earth.js) 72KB rather than 221KB, for about a millisecond more work on each frame. A canvas can halve that again by [writing fewer colors](docs/canvas.md#fewer-colors).
 
 It is off unless asked for, for two reasons:
 

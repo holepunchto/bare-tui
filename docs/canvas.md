@@ -36,10 +36,12 @@ block and never moves the layout around it.
 
 ## Options
 
-| Option   | Default | Description                               |
-| -------- | ------- | ----------------------------------------- |
-| `width`  | `0`     | Cells across, which is also pixels across |
-| `height` | `0`     | Rows of cells: half the pixels down       |
+| Option   | Default | Description                                                |
+| -------- | ------- | ---------------------------------------------------------- |
+| `width`  | `0`     | Cells across, which is also pixels across                  |
+| `height` | `0`     | Rows of cells: half the pixels down                        |
+| `levels` | `256`   | Shades of each channel the pixels are written in, 2 to 256 |
+| `dither` | `false` | Dither between those shades, to keep a gradient smooth     |
 
 ## Colors
 
@@ -105,7 +107,39 @@ it.
 ## Animating
 
 Drive a moving picture with the `frame` command, and draw once per frame: see
-[Animation](../README.md#animation). [`examples/earth.js`](../examples/earth.js)
+[Animation](../README.md#animation).
+
+Every row of a picture that moves changes on every frame, so start the program
+with [`cells: true`](../README.md#rewriting-cells-rather-than-rows): the
+renderer then rewrites the cells that changed rather than each row whole.
+
+### Fewer colors
+
+After that, what is left to send is mostly shades that moved a little: a glow
+or a slow gradient is a new color in every cell of it on every frame. Writing
+the picture in fewer colors lets most of those cells stay as they are:
+
+```js
+canvas.create({ width, height, levels: 32 }) // 32 shades a channel, not 256
+```
+
+| per frame, 200×60, `cells: true` | 24-bit | `levels: 32` |
+| -------------------------------- | ------ | ------------ |
+| `examples/service-dashboard.js`  | 35KB   | 14KB         |
+| `examples/earth.js`              | 73KB   | 26KB         |
+
+Each pixel is written as the nearest of the shades there are. Flat color moves
+by an amount nobody sees (at 32 levels, four parts in 255 at most); a long, dark
+gradient shows as bands. `dither: true` trades the bands for a fine 4 × 4
+pattern, which stays put from frame to frame. It costs nothing extra with
+`cells: true`, but without it a dithered picture is _more_ to send than an
+undithered one, since no two neighbors in a row share a color.
+
+It is the picture that changes, so it is off unless asked for, and it can be set
+at any time (`chart.levels = 32`): `pixels` and `pixel()` keep the colors they
+were given, and an ink's `fg` and `bg` are always written as given.
+
+The examples: [`examples/earth.js`](../examples/earth.js)
 shades every pixel through `pixels`;
 [`examples/service-dashboard.js`](../examples/service-dashboard.js) draws charts,
 a heat map and all of its text on one canvas.

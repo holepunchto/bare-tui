@@ -21,6 +21,10 @@
 // Colors are numbers, 0xRRGGBB, so they can be mixed and compared a pixel at a
 // time; canvas.NONE is the terminal's own. They are written as 24-bit color,
 // which wants a truecolor terminal.
+//
+// `levels` writes the pixels in fewer colors than that — 32 shades a channel,
+// say, rather than 256 — and `dither` keeps a gradient smooth when it does. A
+// picture that moves is then much less to send: see depth() below.
 const { stripAnsi, charWidth } = require('../style')
 
 const CSI = '\x1b['
@@ -65,6 +69,51 @@ function under(above, below) {
   return above === NONE ? below : mix(above, below, 0.5)
 }
 
+// Fewer colors.
+//
+// A shade that drifts by a 255th a frame — a glow, a slow gradient — is a new
+// color in every cell of it on every frame, and each of those cells has to be
+// written again. With fewer levels a channel most of them land on the level
+// they were already on, and nothing is written for them.
+//
+// Rounding to the nearest level turns a gradient into bands. The dither is the
+// usual answer: a 4 by 4 pattern of thresholds, so of the pixels between two
+// levels the right share round up, and from any distance it reads as the shade
+// between. The pattern goes by where a pixel is, never by when, so it sits
+// still from frame to frame. It is the scheme Vercel's tui shades with.
+//
+// What depth() returns is sixteen tables, one for each place in the pattern,
+// that take a channel's 0–255 to the level it is written as; without a dither
+// they are all the one that rounds to the nearest.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+const DEPTHS = new Map()
+
+function depth(levels, dither) {
+  const key = levels * 2 + (dither ? 1 : 0)
+  let tables = DEPTHS.get(key)
+  if (tables) return tables
+  const top = levels - 1
+  const table = (threshold) => {
+    const to = new Uint8Array(256)
+    for (let value = 0; value < 256; value++) {
+      const level = Math.min(top, Math.floor((value * top) / 255 + threshold))
+      to[value] = Math.round((level * 255) / top)
+    }
+    return to
+  }
+  const nearest = table(0.5)
+  tables = BAYER.map((place) => (dither ? table((place + 0.5) / 16) : nearest))
+  tables.nearest = nearest
+  DEPTHS.set(key, tables)
+  return tables
+}
+
+// A color through one of those tables. What isn't a color is left alone.
+function shade(color, table) {
+  if (color < 0) return color
+  return (table[(color >> 16) & 255] << 16) | (table[(color >> 8) & 255] << 8) | table[color & 255]
+}
+
 // The text attributes, a bit each, in the order of their SGR codes.
 const ON = [1, 2, 3, 4, 7, 9]
 const OFF = [22, 22, 23, 24, 27, 29]
@@ -106,6 +155,11 @@ function shift(have, want) {
 
 class Canvas {
   constructor(opts = {}) {
+    // How many shades of each channel the pixels are written in, 2 to 256, and
+    // whether to dither between them. Both can be changed at any time: they
+    // are applied on the way out, and `pixels` keeps the colors it was given.
+    this.levels = opts.levels || 256
+    this.dither = opts.dither === true
     this.setSize(opts.width || 0, opts.height || 0)
   }
 
@@ -262,6 +316,13 @@ class Canvas {
     let bg = NONE
     let attrs = 0
 
+    // Fewer colors, if asked for: the tables for this row's two rows of
+    // pixels, four places across each.
+    const levels = Math.min(256, Math.max(2, Math.floor(this.levels) || 256))
+    const tables = levels < 256 ? depth(levels, this.dither) : null
+    const over = ((line * 2) & 3) << 2
+    const beneath = ((line * 2 + 1) & 3) << 2
+
     for (let x = from; x < to; x++) {
       let char = glyphs[cell + x]
       let wantFg = fg
@@ -277,10 +338,18 @@ class Canvas {
         wantFg = this._fg[cell + x]
         wantBg = this._bg[cell + x]
         wantAttrs = this._attrs[cell + x]
-        if (wantBg === UNDER) wantBg = under(pixels[upper + x], pixels[lower + x])
+        if (wantBg === UNDER) {
+          // One color behind a glyph, so nothing to dither: the nearest level.
+          wantBg = under(pixels[upper + x], pixels[lower + x])
+          if (tables) wantBg = shade(wantBg, tables.nearest)
+        }
       } else {
-        const above = pixels[upper + x]
-        const below = pixels[lower + x]
+        let above = pixels[upper + x]
+        let below = pixels[lower + x]
+        if (tables) {
+          above = shade(above, tables[over | (x & 3)])
+          below = shade(below, tables[beneath | (x & 3)])
+        }
         if (above === below) {
           // One color for the whole cell: a space on that ground says it, and
           // leaves the foreground as it was.
