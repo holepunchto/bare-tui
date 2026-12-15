@@ -298,17 +298,32 @@ const program = new Program(model, { input, output, isTTY: true, width: 80, heig
 - A lone `esc` byte may not decode to a key without a follow-up byte; prefer a
   concrete chord (or `ctrl+c`) when scripting interrupts in tests.
 
-## Make modules both runnable and testable
+## Keep the model importable, and start it from an entry file
 
-An example/app file that ends in `new Program(new App()).run()` can't be
-imported (it runs and grabs the TTY on require). Guard it:
+A file that ends in `new Program(new App()).run()` can't be imported: it runs
+and grabs the TTY on require. Put the model in a module that only exports it,
+and start it from a small entry file:
 
 ```js
+// app.js
 module.exports = { App }
-if (require.main === module) new Program(new App(), { mouse: true }).run()
+
+// main.js: what you run, and what you build
+const { Program } = require('bare-tui')
+const { App } = require('./app')
+
+new Program(new App(), { mouse: true }).run()
 ```
 
-Now a test can `require` it, construct `App`, and drive it with injected streams.
+Now a test can `require('./app')`, construct `App`, and drive it with injected
+streams, `bare main.js` runs it, and `bare-build --format executable main.js`
+makes an executable of it (see the [README](README.md#building-an-executable)).
+
+Don't do both in one file with `if (require.main === module)`. It works under
+`bare`, but in an executable the main module is the bundle the app was packed
+into, so the guard is never true: the build succeeds, and the executable draws
+nothing and exits 0. The examples in this repo are each a single file that
+starts itself, as nothing imports them.
 
 ## Quick gotcha checklist
 
@@ -330,6 +345,9 @@ Now a test can `require` it, construct `App`, and drive it with injected streams
 - Child component swallowing `ctrl+c` → no escape hatch. Match global keys
   first.
 - Forgetting to thread a child's Cmd up → its animation/IO silently never runs.
+- The start guarded by `if (require.main === module)` → an executable built
+  from that file draws nothing and exits 0. Start the Program from an entry
+  file that always runs.
 - Pausing a loop on terminal blur without re-issuing its Cmd on focus → the
   animation never comes back (or comes back twice). Bump the run id.
 - Hardcoded chrome-line count in a height formula → view renders one line

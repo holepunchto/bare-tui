@@ -315,6 +315,21 @@ Runnable, one per concept, in [`examples/`](examples):
 bare examples/dashboard.js
 ```
 
+## Building an executable
+
+[bare-build](https://github.com/holepunchto/bare-build) packs an app, the modules it uses and the Bare runtime into one executable, which runs with neither Bare nor `npm` installed:
+
+```sh
+npm i -g bare-build
+bare-build --format executable --name earth --out build examples/earth.js
+./build/linux-x64/earth
+```
+
+It is written to a directory named after the host it was built for, here `linux-x64`; bare-build's README covers the other hosts and formats. Every example builds this way, and so does an app of your own. Two things to know for that:
+
+- **The entry has to start the Program itself.** In an executable the main module is the bundle the app was packed into, so a start behind `if (require.main === module)` never runs: the build succeeds, and the executable draws nothing and exits. End the entry with `new Program(model).run()`.
+- **bare-build packs every module the app could load**, which includes the `bare-fs` and `bare-path` that [`filepicker`](docs/filepicker.md) loads when it isn't given its own. Install both beside bare-tui (`npm i bare-fs bare-path`), or, in an app with no file picker, have bare-build leave them out: `--defer bare-fs --defer bare-path`.
+
 ## Building your own component
 
 Components are just models, so you can build your own and they'll compose like the built-ins. Keep to the conventions the built-ins follow — a `create()` factory, `update → [model, cmd]` / `view → string`, ignore unrelated messages, gate input on a `focused` flag, define keymaps with `key.binding`, stay style-agnostic, and do animation/I/O through commands (with an injectable, mockable dependency). The shipped components are short and meant to be read; copy the closest one. The `tea-tui` skill in this repo walks through it in detail.
