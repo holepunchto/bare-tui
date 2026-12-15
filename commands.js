@@ -66,11 +66,28 @@ function suspend(fn) {
 // Like tick, but aligned to wall-clock boundaries: every(1000, ...) fires on
 // each whole second rather than one second after it happened to start. Keeps
 // repeated timers from drifting. Re-issue from update() to keep it going.
+//
+// It resolves once per boundary and never ahead of it, which is what lets a
+// re-issued every(1000 / 60, ...) serve as a frame clock. Timers count whole
+// milliseconds, so the wait is rounded up, and one that still comes back early
+// waits out the rest: a Cmd that resolved just short of its boundary would be
+// re-issued with a sliver of the period still to run, and fire again at once.
 function every(ms, fn) {
+  if (!(ms > 0)) ms = 1
   return () =>
     new Promise((resolve) => {
-      const delay = ms - (Date.now() % ms)
-      setTimeout(() => resolve(fn ? fn(new Date()) : null), delay)
+      const now = Date.now()
+      let due = (Math.floor(now / ms) + 1) * ms
+      if (due <= now) due += ms // rounding left the boundary behind us
+
+      const check = () => {
+        const left = due - Date.now()
+        // Short by less than a period is a timer that came back early. Short
+        // by more is the clock stepping back, which is not worth waiting out.
+        if (left > 0 && left < ms) setTimeout(check, Math.ceil(left))
+        else resolve(fn ? fn(new Date()) : null)
+      }
+      setTimeout(check, Math.ceil(due - now))
     })
 }
 

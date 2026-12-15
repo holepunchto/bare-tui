@@ -109,6 +109,20 @@ test('every: re-issued to produce repeated, aligned ticks', async (t) => {
   t.is(beats, 3, 'every repeated when re-issued from update')
 })
 
+test('every: a period between whole milliseconds still ticks once per period', async (t) => {
+  // 1000 / 60 is what an animation asks for. Each tick belongs to a boundary of
+  // its own, so twelve of them cannot span less than ten whole periods however
+  // the timers behave; a tick that fires twice in a period halves that.
+  const period = 1000 / 60
+  const beat = every(period, (date) => date.getTime())
+
+  const times = []
+  for (let i = 0; i < 12; i++) times.push(await beat())
+
+  const span = times[11] - times[0]
+  t.ok(span >= 10 * period, `12 ticks spanned ${span}ms, at least ${Math.ceil(10 * period)}`)
+})
+
 test('key matcher: is() and key.matches()', (t) => {
   const mk = (k) => new KeyMsg({ ctrl: false, meta: false, shift: false, sequence: '', ...k })
 
