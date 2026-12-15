@@ -127,6 +127,36 @@ test('joinVertical: equalizes widths by alignment', (t) => {
   t.is(lines[1], 'yyyy', 'widest line unchanged')
 })
 
+test('joins: styled, wide and ragged lines are padded by the cells they show', (t) => {
+  const red = '\x1b[31mab\x1b[0m' // 2 cells in 11 characters
+  const wide = '漢字' // 4 cells in 2
+
+  t.is(joinVertical(position.left, red, wide, 'x'), [red + '  ', wide, 'x   '].join('\n'))
+  t.is(joinVertical(position.right, red, wide, 'x'), ['  ' + red, wide, '   x'].join('\n'))
+  t.is(joinVertical(position.center, red, wide), [' ' + red + ' ', wide].join('\n'))
+
+  // The left block is padded to its own widest line; the short one sits low.
+  const tall = red + '\n' + wide
+  t.is(joinHorizontal(position.bottom, tall, 'x'), [red + '   ', wide + 'x'].join('\n'))
+  t.is(joinHorizontal(position.top, tall, 'x'), [red + '  x', wide + ' '].join('\n'))
+
+  t.is(joinHorizontal(position.top), '', 'nothing to join')
+  t.is(joinVertical(position.left), '')
+})
+
+test('width: the common ranges are counted as the tables would', (t) => {
+  // charWidth answers for Latin and for the box/block/shape characters before
+  // it consults the tables. These sit on either side of each edge.
+  t.is(width('\x1f'), 0, 'a C0 control')
+  t.is(width(' ~'), 2, 'printable ASCII')
+  t.is(width('\x7f\u009f'), 0, 'DEL and a C1 control')
+  t.is(width('\u00a0\u02ff'), 2, 'the last of Latin')
+  t.is(width('e\u0301'), 1, 'a combining mark, the first code point past it')
+  t.is(width('\u20dd'), 0, 'a combining mark just below the shapes')
+  t.is(width('\u2100─▀█\u2e7f'), 5, 'box drawing and blocks, edge to edge')
+  t.is(width('\u2e80'), 2, 'the first wide character after them')
+})
+
 test('style: borders/joins stay aligned through styled component-like text', (t) => {
   // A reverse-video "selected row" like the list emits — width must be measured
   // as 3, not inflated by the escape codes, so the box still closes correctly.

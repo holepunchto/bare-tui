@@ -30,8 +30,11 @@ function stripAnsi(str) {
 // 2 for wide (CJK, fullwidth, most emoji), 1 otherwise. An approximation of
 // wcwidth covering the ranges that actually show up in TUIs.
 function charWidth(cp) {
-  if (cp === 0) return 0
-  if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0 // C0/C1 control
+  // The two stretches nearly every cell comes from, ahead of the tables: Latin,
+  // where only the C0/C1 controls take no cell, and the box-drawing, block and
+  // shape characters a picture is made of, which no table below mentions.
+  if (cp < 0x300) return cp < 32 || (cp >= 0x7f && cp < 0xa0) ? 0 : 1
+  if (cp >= 0x2100 && cp < 0x2e80) return 1
   if (isZeroWidth(cp)) return 0
   if (isWide(cp)) return 2
   return 1
@@ -122,6 +125,12 @@ function truncate(str, w) {
 function padLine(line, w, pos = 0) {
   const lw = lineWidth(line)
   if (lw > w) return truncate(line, w)
+  return padKnown(line, lw, w, pos)
+}
+
+// padLine for a line already measured (`lw` cells) and known to fit. The joins
+// measure every line to find the widest, and shouldn't have to do it again.
+function padKnown(line, lw, w, pos) {
   const space = w - lw
   if (space === 0) return line
   if (pos <= 0) return line + ' '.repeat(space)
@@ -370,10 +379,11 @@ class Style {
       const r = ' '.repeat(mar[1])
       lines = lines.map((line) => l + line + r)
     }
-    const fullW = width(lines.join('\n'))
-    const marginBlank = ' '.repeat(fullW)
-    for (let i = 0; i < mar[0]; i++) lines.unshift(marginBlank)
-    for (let i = 0; i < mar[2]; i++) lines.push(marginBlank)
+    if (mar[0] || mar[2]) {
+      const marginBlank = ' '.repeat(width(lines.join('\n')))
+      for (let i = 0; i < mar[0]; i++) lines.unshift(marginBlank)
+      for (let i = 0; i < mar[2]; i++) lines.push(marginBlank)
+    }
 
     return lines.join('\n')
   }
@@ -416,12 +426,12 @@ function applyBorder(lines, innerW, chars, on, fg) {
 // (0 top, 0.5 center, 1 bottom).
 function joinHorizontal(pos, ...blocks) {
   const cols = blocks.map((b) => String(b).split('\n'))
-  const widths = cols.map((lines) => width(lines.join('\n')))
   const h = Math.max(...cols.map((lines) => lines.length))
 
-  const padded = cols.map((lines, i) => {
-    const w = widths[i]
-    const filled = lines.map((line) => padLine(line, w, 0))
+  const padded = cols.map((lines) => {
+    const widths = lines.map(lineWidth)
+    const w = widest(widths)
+    const filled = lines.map((line, i) => padKnown(line, widths[i], w, 0))
     const extra = h - filled.length
     const before = pos <= 0 ? 0 : pos >= 1 ? extra : Math.floor(extra * pos)
     const blank = ' '.repeat(w)
@@ -436,13 +446,17 @@ function joinHorizontal(pos, ...blocks) {
 // Stack blocks vertically, aligning their differing widths by `pos`
 // (0 left, 0.5 center, 1 right).
 function joinVertical(pos, ...blocks) {
-  const cols = blocks.map((b) => String(b).split('\n'))
-  const w = Math.max(...cols.map((lines) => width(lines.join('\n'))))
-  const out = []
-  for (const lines of cols) {
-    for (const line of lines) out.push(padLine(line, w, pos))
-  }
-  return out.join('\n')
+  const lines = []
+  for (const b of blocks) for (const line of String(b).split('\n')) lines.push(line)
+  const widths = lines.map(lineWidth)
+  const w = widest(widths)
+  return lines.map((line, i) => padKnown(line, widths[i], w, pos)).join('\n')
+}
+
+function widest(widths) {
+  let w = 0
+  for (const each of widths) if (each > w) w = each
+  return w
 }
 
 // The public entry point is the `style` factory, with helpers attached.
