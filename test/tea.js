@@ -330,25 +330,28 @@ test('tea: Msgs that arrive together are drawn together, at once', async (t) => 
   await done
 })
 
-test('tea: a Msg inside the frame of the last one waits for the next', async (t) => {
+test('tea: Msgs arriving faster than the frame rate wait for the next frame', async (t) => {
   // 200ms frames, so a slow machine cannot drift into the next one mid-test.
   const { program, views, done } = paced({ fps: 5 })
   await settle()
+
+  // The schedule keeps one frame in hand, so after a pause as many as two Msgs
+  // in a row are drawn at once. Whichever of these two is held, a third is.
+  for (let i = 0; i < 2; i++) {
+    program.send(bump)
+    await turn()
+  }
   const before = views.length
 
   program.send(bump)
   await turn()
-  t.is(views.length, before + 1, 'the first goes out at once')
-
   program.send(bump)
   await turn()
-  program.send(bump)
-  await turn()
-  t.is(views.length, before + 1, 'the next two are held')
+  t.is(views.length, before, 'held: the next frame is not due')
 
   await new Promise((resolve) => setTimeout(resolve, 400))
-  t.is(views.length, before + 2, 'and share the frame that follows')
-  t.is(views[views.length - 1], 'n=3')
+  t.is(views.length, before + 1, 'and drawn together when it is')
+  t.is(views[views.length - 1], 'n=4')
 
   program.quit()
   await done

@@ -34,9 +34,9 @@ module.exports = class Program {
     this.opts = opts
     this.altScreen = opts.altScreen !== false
 
-    // Frame pacing: a Msg is drawn as soon as nothing else is waiting, unless a
-    // frame went out less than a period ago, in which case it joins the next.
-    // fps <= 0 renders synchronously per update (handy in tests).
+    // Frame pacing: a Msg is drawn as soon as nothing else is waiting, unless
+    // frames are already going out at the frame rate, in which case it joins
+    // the next. fps <= 0 renders synchronously per update (handy in tests).
     this.fps = opts.fps ?? 60
     this._frameMs = this.fps > 0 ? 1000 / this.fps : 0
     this._frameDue = 0 // when the next frame may be drawn
@@ -164,8 +164,12 @@ module.exports = class Program {
   //   - More Msgs are already waiting. A paste, a batch of results or a flurry
   //     of pointer reports is folded in first and drawn once, as a whole,
   //     rather than as its first Msg now and the rest a frame later.
-  //   - A frame went out less than a period ago. Then one timer draws whatever
-  //     has built up by the time the next is due.
+  //   - Frames are going out as fast as the rate allows, so the next isn't
+  //     due yet. Then one timer draws whatever has built up by the time it is.
+  //
+  // The rate is held on average, not gap by gap: the schedule keeps a frame in
+  // hand, so the first two Msgs after a pause are both drawn at once, even a
+  // millisecond apart. It is the third that waits. (See _frame for why.)
   //
   // So a Msg on its own — a keystroke, the tick of an animation — is on the
   // screen at once. Waiting a frame for company is what halves an animation:
@@ -220,7 +224,8 @@ module.exports = class Program {
   // letting a frame run early or late. Counting from the draw would let every
   // late frame push the schedule back for good, until a steady 60Hz tick found
   // itself waiting on the timer every time, and losing a frame whenever the
-  // wait grew to a whole period.
+  // wait grew to a whole period. The price is the frame in hand: after a pause
+  // the next frame is due at once, not a period on.
   _frame(now) {
     if (!this._needsRender) return
     this._needsRender = false

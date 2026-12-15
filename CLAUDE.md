@@ -241,8 +241,8 @@ const program = new Program(model, { input, output, isTTY: true, width: 80, heig
 
 - **`fps: 0` renders synchronously per update** — exactly one frame per Msg,
   so the frames are deterministic. The default paces them instead: it folds
-  Msgs that are queued together into one frame, and holds back what arrives
-  within a frame of the last. That is what an app wants and a test doesn't.
+  Msgs that are queued together into one frame, and holds the rest to the
+  frame rate. That is what an app wants and a test doesn't.
 - **Assert on `stripAnsi(output)`** for visible text; unit-test components by
   calling `update(msg)` and checking state or `view()` directly.
 - **The output is a diff stream, not a screen buffer.** A capture accumulates
