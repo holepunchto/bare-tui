@@ -261,6 +261,123 @@ test('tea: renders coalesce — many Msgs collapse into few frames', async (t) =
   t.ok(output.text().includes('n=20'), 'final state still rendered')
 })
 
+// The frame pacing tests below ask *when* a frame goes out, so they watch the
+// renderer directly (the capture stream sees a write a turn later) and step the
+// loop without letting a timer fire.
+class Bumps {
+  constructor() {
+    this.n = 0
+  }
+  update(msg) {
+    if (msg.type === 'bump') this.n++
+    return [this, null]
+  }
+  view() {
+    return 'n=' + this.n
+  }
+}
+
+function paced(opts) {
+  const program = new Program(new Bumps(), {
+    input: new PassThrough(),
+    output: captureStream(),
+    isTTY: true,
+    ...opts
+  })
+  const views = []
+  const render = program.renderer.render.bind(program.renderer)
+  program.renderer.render = (view) => {
+    views.push(view)
+    return render(view)
+  }
+  return { program, views, done: program.run() }
+}
+
+// Long enough for the loop to take every Msg already queued; no timer can fire.
+async function turn() {
+  for (let i = 0; i < 50; i++) await null
+}
+
+const bump = { type: 'bump' }
+
+test('tea: a Msg on its own is drawn at once, not a frame later', async (t) => {
+  const { program, views, done } = paced()
+  await settle()
+  const before = views.length
+
+  program.send(bump)
+  await turn()
+
+  t.is(views.length, before + 1, 'one frame, with no timer in the way')
+  t.is(views[views.length - 1], 'n=1')
+
+  program.quit()
+  await done
+})
+
+test('tea: Msgs that arrive together are drawn together, at once', async (t) => {
+  const { program, views, done } = paced()
+  await settle()
+  const before = views.length
+
+  for (let i = 0; i < 3; i++) program.send(bump)
+  await turn()
+
+  t.is(views.length, before + 1, 'one frame for the three')
+  t.is(views[views.length - 1], 'n=3', 'and it is the whole burst, not its first Msg')
+
+  program.quit()
+  await done
+})
+
+test('tea: a Msg inside the frame of the last one waits for the next', async (t) => {
+  // 200ms frames, so a slow machine cannot drift into the next one mid-test.
+  const { program, views, done } = paced({ fps: 5 })
+  await settle()
+  const before = views.length
+
+  program.send(bump)
+  await turn()
+  t.is(views.length, before + 1, 'the first goes out at once')
+
+  program.send(bump)
+  await turn()
+  program.send(bump)
+  await turn()
+  t.is(views.length, before + 1, 'the next two are held')
+
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  t.is(views.length, before + 2, 'and share the frame that follows')
+  t.is(views[views.length - 1], 'n=3')
+
+  program.quit()
+  await done
+})
+
+test('tea: a clock stepping backwards does not hold a frame', async (t) => {
+  const now = Date.now
+  t.teardown(() => {
+    Date.now = now
+  })
+
+  const { program, views, done } = paced()
+  await settle()
+
+  program.send(bump)
+  await turn()
+
+  // The next frame is now due a few ms into what has just become the future.
+  Date.now = () => now() - 60 * 60 * 1000
+  program.send(bump)
+  await turn()
+  Date.now = now
+
+  t.is(views[views.length - 1], 'n=2', 'drawn without waiting an hour for the clock')
+
+  program.quit()
+  await done
+})
+
 test('KeyMsg.is compares the whole chord', (t) => {
   const key = (name, mods = {}) =>
     new KeyMsg({ name, sequence: '', ctrl: false, meta: false, shift: false, ...mods })

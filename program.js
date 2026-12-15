@@ -34,12 +34,15 @@ module.exports = class Program {
     this.opts = opts
     this.altScreen = opts.altScreen !== false
 
-    // Frame coalescing: many Msgs arriving within one frame produce a single
-    // render. fps <= 0 renders synchronously per update (handy in tests).
+    // Frame pacing: a Msg is drawn as soon as nothing else is waiting, unless a
+    // frame went out less than a period ago, in which case it joins the next.
+    // fps <= 0 renders synchronously per update (handy in tests).
     this.fps = opts.fps ?? 60
-    this._frameMs = this.fps > 0 ? Math.max(1, Math.round(1000 / this.fps)) : 0
+    this._frameMs = this.fps > 0 ? 1000 / this.fps : 0
+    this._frameDue = 0 // when the next frame may be drawn
     this._frameTimer = null
     this._needsRender = false
+    this._dirtyAt = 0 // when the view first went undrawn
 
     // Mouse tracking: true → press/release, 'drag' → + held-button motion,
     // 'all' → + hover motion. Off by default.
@@ -155,8 +158,19 @@ module.exports = class Program {
     return this.model
   }
 
-  // Mark the view dirty and schedule a render at most once per frame. Updates
-  // that land in the same frame collapse into one write.
+  // Mark the view dirty and decide when to draw it. Two things hold a frame
+  // back, and nothing else does:
+  //
+  //   - More Msgs are already waiting. A paste, a batch of results or a flurry
+  //     of pointer reports is folded in first and drawn once, as a whole,
+  //     rather than as its first Msg now and the rest a frame later.
+  //   - A frame went out less than a period ago. Then one timer draws whatever
+  //     has built up by the time the next is due.
+  //
+  // So a Msg on its own — a keystroke, the tick of an animation — is on the
+  // screen at once. Waiting a frame for company is what halves an animation:
+  // the render a 60Hz tick asks for lands 17ms later, by which time the next
+  // tick has replaced the picture it was going to draw.
   _invalidate() {
     // While suspended the terminal belongs to a child process; a render here
     // would paint over it. We repaint in full on resume instead.
@@ -165,15 +179,53 @@ module.exports = class Program {
       this.renderer.render(this._view())
       return
     }
-    this._needsRender = true
+
+    const now = Date.now()
+    if (!this._needsRender) {
+      this._needsRender = true
+      this._dirtyAt = now
+    }
     if (this._frameTimer) return
+
+    // The loop comes straight back here for each Msg still queued — but not
+    // for ever: a queue that never empties still gets a frame a period.
+    const held = now - this._dirtyAt
+    if (this._queue.length > 0 && held >= 0 && held < this._frameMs) return
+
+    // A frame is never due more than a period or so out, so a longer wait is
+    // the clock having stepped backwards. Don't sit it out.
+    let wait = this._frameDue - now
+    if (wait > 2 * this._frameMs) {
+      this._frameDue = now
+      wait = 0
+    }
+
+    // Near enough due is due. A tick is never exactly on time, and one that
+    // comes a little early would otherwise go the long way round by the timer.
+    // This doesn't raise the rate: see _frame.
+    if (wait < Math.max(1, this._frameMs / 4)) {
+      this._frame(now)
+      return
+    }
+
     this._frameTimer = setTimeout(() => {
       this._frameTimer = null
-      if (this._needsRender) {
-        this._needsRender = false
-        this.renderer.render(this._view())
-      }
-    }, this._frameMs)
+      this._frame(Date.now())
+    }, Math.ceil(wait))
+  }
+
+  // Draw the pending frame, and set when the next may go: a period after this
+  // one was *due*, or now if that has already passed. Counting from when it was
+  // due rather than when it was drawn keeps the average at the frame rate while
+  // letting a frame run early or late. Counting from the draw would let every
+  // late frame push the schedule back for good, until a steady 60Hz tick found
+  // itself waiting on the timer every time, and losing a frame whenever the
+  // wait grew to a whole period.
+  _frame(now) {
+    if (!this._needsRender) return
+    this._needsRender = false
+    this._frameDue = Math.max(this._frameDue + this._frameMs, now)
+    this.renderer.render(this._view())
   }
 
   _cancelFrame() {
