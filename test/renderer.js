@@ -41,6 +41,9 @@ function captureStream() {
 const frame = (header, body) => [header, ...body].join('\n')
 const BODY = ['body one', 'body two', 'body three']
 
+// How a full repaint opens: the frame's marker, then home.
+const HOME = ansi.beginSync + ansi.home
+
 test('renderer: the first render is a full repaint', (t) => {
   const out = captureStream()
   const r = new Renderer(out, { altScreen: false })
@@ -48,10 +51,10 @@ test('renderer: the first render is a full repaint', (t) => {
   r.render(frame('header 0', BODY))
   const s = out.text()
 
-  t.ok(s.startsWith(ansi.home), 'starts at home rather than an absolute row')
+  t.ok(s.startsWith(HOME), 'starts at home rather than an absolute row')
   for (const line of BODY) t.ok(s.includes(line), 'body line painted: ' + line)
   t.is(s.split('\r\n').length, 4, 'one CRLF between each of the four rows')
-  t.ok(s.endsWith(ansi.eraseDisplayEnd), 'wipes anything below the frame')
+  t.ok(s.endsWith(ansi.eraseDisplayEnd + ansi.endSync), 'wipes anything below the frame')
   t.absent(s.includes(ansi.cursorTo(1, 0)), 'no absolute row moves on a full repaint')
 })
 
@@ -82,6 +85,35 @@ test('renderer: an identical frame emits nothing at all', (t) => {
   t.is(out.text(), '', 're-rendering the same view writes zero bytes')
 })
 
+test('renderer: a frame is one write and one synchronized update', (t) => {
+  // A terminal reads a large frame from the pty in pieces and may draw between
+  // them. The markers have it hold the pieces and show the frame whole — which
+  // only works if they travel with the frame, in the same write.
+  const out = captureStream()
+  const r = new Renderer(out, { altScreen: false })
+
+  let writes = 0
+  const write = out.write
+  out.write = (data) => {
+    writes++
+    write(data)
+  }
+
+  r.render(frame('header 0', BODY))
+  let s = out.text()
+  t.is(writes, 1, 'a full repaint is a single write')
+  t.ok(s.startsWith(ansi.beginSync) && s.endsWith(ansi.endSync), 'opened and closed')
+  t.is(s.split(ansi.beginSync).length, 2, 'opened once')
+  t.is(s.split(ansi.endSync).length, 2, 'closed once')
+
+  out.reset()
+  r.render(frame('header 1', BODY))
+  s = out.text()
+  const row = ansi.cursorTo(0, 0) + ansi.eraseLineEnd + 'header 1'
+  t.is(writes, 2, 'a diff is a single write')
+  t.is(s, ansi.beginSync + row + ansi.endSync, 'and wrapped the same way')
+})
+
 test('renderer: clear() forces the next render to repaint everything', (t) => {
   const out = captureStream()
   const r = new Renderer(out, { altScreen: false })
@@ -92,7 +124,7 @@ test('renderer: clear() forces the next render to repaint everything', (t) => {
   r.render(frame('header 0', BODY))
 
   const s = out.text()
-  t.ok(s.startsWith(ansi.home), 'back to a full repaint')
+  t.ok(s.startsWith(HOME), 'back to a full repaint')
   for (const line of BODY) t.ok(s.includes(line), 'body line repainted: ' + line)
 })
 
@@ -105,7 +137,8 @@ test('renderer: a shrinking frame erases the rows below it', (t) => {
   r.render('header 0') // body gone entirely
 
   const s = out.text()
-  t.is(s, ansi.cursorTo(1, 0) + ansi.eraseDisplayEnd, 'orphaned rows wiped, nothing else')
+  const wipe = ansi.cursorTo(1, 0) + ansi.eraseDisplayEnd
+  t.is(s, ansi.beginSync + wipe + ansi.endSync, 'orphaned rows wiped, nothing else')
 })
 
 test('renderer: with no known geometry, a frame is emitted verbatim', (t) => {
@@ -173,7 +206,7 @@ test('renderer: resize() re-fits the frame and repaints', (t) => {
   r.render(lines.join('\n'))
 
   const s = out.text()
-  t.ok(s.startsWith(ansi.home), 'a resize repaints in full')
+  t.ok(s.startsWith(HOME), 'a resize repaints in full')
   t.ok(s.includes('row 4'), 'the rows that now fit are drawn')
 })
 
@@ -208,6 +241,6 @@ test('renderer: damage it cannot see is only repaired by clear()', (t) => {
   r.render(frame('header 50', BODY))
 
   s = out.text()
-  t.ok(s.startsWith(ansi.home), 'clear() repaints in full')
+  t.ok(s.startsWith(HOME), 'clear() repaints in full')
   for (const line of BODY) t.ok(s.includes(line), 'the body comes back: ' + line)
 })

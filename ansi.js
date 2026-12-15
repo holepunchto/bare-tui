@@ -28,6 +28,13 @@ module.exports = {
   enterAltScreen: CSI + '?1049h',
   leaveAltScreen: CSI + '?1049l',
 
+  // Synchronized output (DEC private mode 2026) — the terminal keeps what
+  // arrives between the two to itself and shows it all at once, so a frame is
+  // never seen half-painted. A terminal that doesn't know the mode ignores
+  // both, as it does any private mode it doesn't implement.
+  beginSync: CSI + '?2026h',
+  endSync: CSI + '?2026l',
+
   // SGR mouse tracking (button events + SGR extended coordinates).
   enableMouse: CSI + '?1000h' + CSI + '?1006h',
   disableMouse: CSI + '?1006l' + CSI + '?1000l',

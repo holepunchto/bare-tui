@@ -19,6 +19,11 @@
 // Without those, a stale row is never repainted again: only rows whose *text*
 // changed are rewritten, so a header with a clock heals itself every frame
 // while a static body stays broken for the life of the process.
+//
+// A frame goes out as one write, wrapped as one synchronized update. One write
+// is not one read: the terminal takes a large frame from the pty in pieces and
+// may draw between them, and since each changed row is erased before it is
+// rewritten, what shows in between is a screen with blank rows in it.
 const ansi = require('./ansi')
 const { style } = require('./style')
 
@@ -96,7 +101,8 @@ module.exports = class Renderer {
     }
 
     this.lastLines = lines
-    if (s) this.out.write(s)
+    // Nothing changed, nothing written — not even the markers.
+    if (s) this.out.write(ansi.beginSync + s + ansi.endSync)
   }
 
   // Restore the terminal: show the cursor, leave the alt buffer.

@@ -156,6 +156,8 @@ The runtime already repaints on its own whenever the window is resized, after a 
 
 You should not need it for your own output: the renderer knows the screen size and fits every frame to it, dropping rows past the last one and trimming lines to the visible width (measured in cells, so ANSI escapes and wide glyphs are counted correctly). That matters because a frame one row too tall scrolls the terminal, and every absolute cursor move after that addresses the wrong row — permanently. If content is disappearing off the bottom or right, your layout is bigger than the terminal; measure it with `style.height` / `style.width` rather than counting lines by hand.
 
+Each frame is written as one synchronized update (DEC mode 2026), so a terminal that supports it shows the frame whole rather than as it arrives. One that doesn't ignores the markers.
+
 ## Animation
 
 The runtime draws a message as soon as nothing else is waiting, and holds one back only if a frame went out less than a frame ago — 60 a second by default, set with the `fps` option. A burst (a paste, a batch of results) is drawn once, whole.
