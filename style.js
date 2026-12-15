@@ -483,5 +483,6 @@ module.exports = {
   width,
   height,
   truncate,
-  stripAnsi
+  stripAnsi,
+  charWidth // cells one code point takes: for components that place glyphs themselves
 }

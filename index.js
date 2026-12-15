@@ -41,6 +41,7 @@ const checkbox = require('./components/checkbox')
 const radio = require('./components/radio')
 const select = require('./components/select')
 const focus = require('./components/focus')
+const canvas = require('./components/canvas')
 
 module.exports = {
   Program,
@@ -67,5 +68,6 @@ module.exports = {
   checkbox, // checkbox.create({ label, checked }) — boolean toggle (space)
   radio, // radio.create({ options, selected }) — single choice; value()
   select, // select.create({ options, placeholder }) — dropdown; view() + menuView()
-  focus // focus.create({ items }) — ordered focus ring across child components
+  focus, // focus.create({ items }) — ordered focus ring across child components
+  canvas // canvas.create({ width, height }) — pixels two to a cell, text over them; view()
 }

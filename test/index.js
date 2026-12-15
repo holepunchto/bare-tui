@@ -23,6 +23,7 @@ require('./checkbox')
 require('./radio')
 require('./select')
 require('./focus')
+require('./canvas')
 
 test('works', (t) => {
   t.pass()

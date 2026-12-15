@@ -243,6 +243,7 @@ Ready-made, composable pieces — each is a model (`update`/`view`) you embed in
 | [stopwatch](docs/stopwatch.md)       | Counts elapsed time up                  |
 | [timer](docs/timer.md)               | Counts a duration down                  |
 | [filepicker](docs/filepicker.md)     | Browse the filesystem and pick a file   |
+| [canvas](docs/canvas.md)             | Pixels, two to a cell, with text over   |
 
 To embed one, hold it as a field, route messages to it, and thread its command back up:
 

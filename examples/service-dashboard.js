@@ -11,197 +11,31 @@
 //
 // The scene — the drawing, the made-up numbers and the layout — is ported from
 // examples/dashboard.ts in Vercel's tui (https://github.com/vercel-labs/tui),
-// Copyright 2026 Vercel, Inc., Apache-2.0. What changed is what it's drawn on,
-// because bare-tui has no grid of cells to write to:
+// Copyright 2026 Vercel, Inc., Apache-2.0. What changed is what it's drawn on
+// and how it is run:
 //
-//   - The example keeps its own: a color for every pixel, a layer of glyphs
-//     over them with their own colors, and one string per row made from both
-//     (see Canvas). The source dithers to 32 levels a channel; this writes the
-//     24-bit color as it is.
+//   - The whole screen is one `canvas` component: a color for every pixel and
+//     a layer of text over them, which it hands back as a string. The source
+//     dithers to 32 levels a channel; the canvas writes the 24-bit color as it
+//     is.
 //   - All of it is state on the model, and the picture is made in update(),
 //     once per tick. view() returns the string that left.
 //   - The pointer arrives as mouse Msgs (`mouse: 'all'`, for motion with no
 //     button held). They only say where it is; the next tick draws it.
 //   - The frame clock is a Cmd: `frame`, re-issued after each tick.
-const { Program, quit, frame, key } = require('..')
+const { Program, quit, frame, key, canvas: pictures } = require('..')
 
-// ── the canvas ─────────────────────────────────────────────────────────────
+const { NONE, mix } = pictures
+
+// ── what the library doesn't have ─────────────────────────────────────────
 //
-// Nothing here knows about the dashboard: it is what any picture-with-text
-// screen would need.
-
-const CSI = '\x1b['
-const RESET = CSI + '0m'
-// A color that isn't one: the terminal's own, for a pixel or a glyph's ground.
-const NONE = -1
-// 0 to 255 as text, so a color costs three lookups rather than three conversions.
-const BYTE = Array.from({ length: 256 }, (_, n) => String(n))
-
-function channels(color) {
-  return BYTE[color >> 16] + ';' + BYTE[(color >> 8) & 255] + ';' + BYTE[color & 255]
-}
-
-function mix(from, to, share) {
-  const s = share <= 0 ? 0 : share >= 1 ? 1 : share
-  const red = (from >> 16) & 255
-  const green = (from >> 8) & 255
-  const blue = from & 255
-  return (
-    (Math.round(red + (((to >> 16) & 255) - red) * s) << 16) |
-    (Math.round(green + (((to >> 8) & 255) - green) * s) << 8) |
-    Math.round(blue + ((to & 255) - blue) * s)
-  )
-}
-
-// A screen of cells, each either two pixels, one above the other, or a glyph
-// with a color and a ground of its own.
-class Canvas {
-  constructor() {
-    this.resize(0, 0)
-  }
-
-  resize(columns, lines) {
-    this.columns = columns
-    this.lines = lines
-    this.pixels = new Int32Array(columns * lines * 2)
-    this.glyph = new Array(columns * lines)
-    this.fg = new Int32Array(columns * lines)
-    this.bg = new Int32Array(columns * lines)
-    this.bold = new Uint8Array(columns * lines)
-    this.clear()
-  }
-
-  clear() {
-    this.pixels.fill(NONE)
-    this.glyph.fill('')
-  }
-
-  // The color of a pixel, black where nothing has been drawn.
-  pixel(x, y) {
-    if (x < 0 || y < 0 || x >= this.columns || y >= this.lines * 2) return 0
-    const color = this.pixels[y * this.columns + x]
-    return color === NONE ? 0 : color
-  }
-
-  // Blends a color over a pixel.
-  dot(x, y, color, alpha) {
-    if (x < 0 || y < 0 || x >= this.columns || y >= this.lines * 2 || alpha <= 0) return
-    const at = y * this.columns + x
-    this.pixels[at] = alpha >= 1 ? color : mix(this.pixel(x, y), color, alpha)
-  }
-
-  block(left, top, right, bottom, color) {
-    const columns = this.columns
-    for (let y = Math.max(0, top); y < Math.min(this.lines * 2, bottom); y++) {
-      for (let x = Math.max(0, left); x < Math.min(columns, right); x++) {
-        this.pixels[y * columns + x] = color
-      }
-    }
-  }
-
-  // A glyph at a cell, in place of its pixels. NONE for either color leaves
-  // the terminal's.
-  put(x, row, glyph, fg, bg, bold = false) {
-    x |= 0
-    row |= 0
-    if (x < 0 || row < 0 || x >= this.columns || row >= this.lines) return
-    const at = row * this.columns + x
-    this.glyph[at] = glyph
-    this.fg[at] = fg
-    this.bg[at] = bg
-    this.bold[at] = bold ? 1 : 0
-  }
-
-  // A glyph on the picture's own color at its cell: a marker, or a hairline.
-  mark(x, row, glyph, color) {
-    this.put(x, row, glyph, color, this.pixel(x | 0, (row | 0) * 2))
-  }
-
-  // One line of text from a cell rightward, in an ink ({ fg, bg, bold }), kept
-  // inside `clip` when there is one.
-  text(x, row, value, ink, clip = null) {
-    if (clip && (row < clip.y || row >= clip.y + clip.rows)) return
-    const left = clip ? clip.x : 0
-    const right = clip ? clip.x + clip.columns : this.columns
-    for (const char of value) {
-      if (x >= left && x < right) this.put(x, row, char, ink.fg, ink.bg, ink.bold)
-      x++
-    }
-  }
-
-  // One row as a string. A color is only named when it differs from the one in
-  // force, so a run of flat panel costs a byte a cell. Every row starts from
-  // the terminal's defaults and ends back at them, because the renderer
-  // rewrites rows one at a time, in any order.
-  row(line, from = 0, to = this.columns) {
-    const columns = this.columns
-    const pixels = this.pixels
-    const cell = line * columns
-    const upper = line * 2 * columns
-    const lower = upper + columns
-    let out = ''
-    let fg = NONE
-    let bg = NONE
-    let bold = false
-    for (let x = from; x < to; x++) {
-      let char = this.glyph[cell + x]
-      let wantFg = fg
-      let wantBg
-      let wantBold = bold
-      if (char) {
-        wantFg = this.fg[cell + x]
-        wantBg = this.bg[cell + x]
-        wantBold = this.bold[cell + x] === 1
-      } else {
-        const above = pixels[upper + x]
-        const below = pixels[lower + x]
-        if (above === below) {
-          // One color for the whole cell: a space on that ground says it, and
-          // leaves the foreground as it was.
-          char = ' '
-          wantBg = above
-        } else if (above === NONE) {
-          char = '▄'
-          wantFg = below
-          wantBg = NONE
-          wantBold = false
-        } else {
-          char = '▀'
-          wantFg = above
-          wantBg = below
-          wantBold = false
-        }
-      }
-      let sgr = ''
-      if (wantBold !== bold) {
-        sgr = wantBold ? '1' : '22'
-        bold = wantBold
-      }
-      if (wantFg !== fg) {
-        sgr += (sgr ? ';' : '') + (wantFg === NONE ? '39' : '38;2;' + channels(wantFg))
-        fg = wantFg
-      }
-      if (wantBg !== bg) {
-        sgr += (sgr ? ';' : '') + (wantBg === NONE ? '49' : '48;2;' + channels(wantBg))
-        bg = wantBg
-      }
-      out += sgr ? CSI + sgr + 'm' + char : char
-    }
-    return fg === NONE && bg === NONE && !bold ? out : out + RESET
-  }
-
-  rows() {
-    const out = new Array(this.lines)
-    for (let line = 0; line < this.lines; line++) out[line] = this.row(line)
-    return out
-  }
-}
+// Nothing here knows about the dashboard either.
 
 // Divides a rect into rows or columns with a gap between them: a positive size
 // is that many cells, a negative one a share of what's left, and the last share
 // takes the rounding.
 function split(rect, rows, sizes, gap = 0) {
-  const total = rows ? rect.rows : rect.columns
+  const total = rows ? rect.height : rect.width
   let fixed = gap * Math.max(0, sizes.length - 1)
   let shares = 0
   for (const size of sizes) {
@@ -221,8 +55,8 @@ function split(rect, rows, sizes, gap = 0) {
     length = Math.max(0, Math.min(length, total - at))
     out.push(
       rows
-        ? { x: rect.x, y: rect.y + at, columns: rect.columns, rows: length }
-        : { x: rect.x + at, y: rect.y, columns: length, rows: rect.rows }
+        ? { x: rect.x, y: rect.y + at, width: rect.width, height: length }
+        : { x: rect.x + at, y: rect.y, width: length, height: rect.height }
     )
     at += length + gap
   })
@@ -317,15 +151,27 @@ const LOOK = {
   bareGreen: ink(GREEN)
 }
 
+// The color of a pixel, black where nothing has been drawn.
+function seen(canvas, x, y) {
+  const color = canvas.pixel(x, y)
+  return color === NONE ? 0 : color
+}
+
+// A glyph on the color the picture's upper pixel has at its cell: a marker, or
+// a hairline.
+function mark(canvas, x, row, glyph, color) {
+  canvas.text(x, row, glyph, { fg: color, bg: seen(canvas, x, row * 2) })
+}
+
 // A panel's ground, with its corners cut.
 function panel(canvas, rect) {
-  const right = rect.x + rect.columns
-  const bottom = (rect.y + rect.rows) * 2
-  canvas.block(rect.x, rect.y * 2, right, bottom, PANEL)
-  canvas.block(rect.x, rect.y * 2, rect.x + 1, rect.y * 2 + 1, 0)
-  canvas.block(right - 1, rect.y * 2, right, rect.y * 2 + 1, 0)
-  canvas.block(rect.x, bottom - 1, rect.x + 1, bottom, 0)
-  canvas.block(right - 1, bottom - 1, right, bottom, 0)
+  const right = rect.x + rect.width
+  const bottom = (rect.y + rect.height) * 2
+  canvas.fill(rect.x, rect.y * 2, rect.width, rect.height * 2, PANEL)
+  canvas.set(rect.x, rect.y * 2, 0)
+  canvas.set(right - 1, rect.y * 2, 0)
+  canvas.set(rect.x, bottom - 1, 0)
+  canvas.set(right - 1, bottom - 1, 0)
 }
 
 // A line's height at each pixel across, for the curve being drawn.
@@ -349,13 +195,13 @@ function curve(canvas, left, top, width, height, color, fill, fade = 0) {
     const line = Math.max(top, Math.min(bottom - 0.25, heights[x] ?? bottom))
     const share = x < fade ? x / fade : 1
     // What the edge's cell has above the line: the picture as it was before this curve.
-    const above = canvas.pixel(left + x, Math.floor(line))
+    const above = seen(canvas, left + x, Math.floor(line))
     for (let y = Math.floor(line); y < bottom; y++) {
       const under = y + 0.5 - line
       if (under > 0) {
         const depth = under / Math.max(1, bottom - line)
         const alpha = fill * (1 - depth) ** 1.7 + 0.7 * Math.exp(-under / 1.3)
-        canvas.dot(left + x, y, color, Math.min(0.96, alpha) * share)
+        canvas.set(left + x, y, color, Math.min(0.96, alpha) * share)
       }
     }
     if (edgeCount < edgeX.length) {
@@ -378,7 +224,7 @@ function edges(canvas) {
     // A line at the very bottom of a cell fills the one below instead.
     const row = filled > 0 ? cell : cell + 1
     const glyph = EIGHTHS[(filled > 0 ? filled : 8) - 1]
-    canvas.put(edgeX[index], row, glyph, edgeColor[index], edgeAbove[index])
+    canvas.text(edgeX[index], row, glyph, { fg: edgeColor[index], bg: edgeAbove[index] })
   }
 }
 
@@ -392,18 +238,18 @@ function glow(canvas, x, y, radius, color, strength, clip) {
   for (let py = top; py <= bottom; py++) {
     for (let px = left; px <= right; px++) {
       const share = 1 - Math.hypot(px - x, py + 0.5 - y) / radius
-      if (share > 0) canvas.dot(px, py, color, strength * share * share)
+      if (share > 0) canvas.set(px, py, color, strength * share * share)
     }
   }
 }
 
 // A thin bar, a pixel tall: its track, and what's filled of it, brighter toward its end.
 function bar(canvas, left, y, width, share, color) {
-  canvas.block(left, y, left + width, y + 1, RAISED)
+  canvas.fill(left, y, width, 1, RAISED)
   const filled = Math.max(0, Math.min(1, share)) * width
   for (let x = 0; x < filled; x++) {
     const tone = mix(mix(color, PANEL, 0.6), color, (x + 1) / filled)
-    canvas.dot(left + x, y, tone, Math.min(0.999, filled - x))
+    canvas.set(left + x, y, tone, Math.min(0.999, filled - x))
   }
 }
 
@@ -426,7 +272,7 @@ function digits(canvas, left, top, value, color) {
   let x = left
   for (const char of value) {
     if (char === ',' || char === '.') {
-      canvas.block(x, top + 4, x + 1, top + (char === ',' ? 6 : 5), color)
+      canvas.fill(x, top + 4, 1, char === ',' ? 2 : 1, color)
       x += 2
       continue
     }
@@ -434,9 +280,7 @@ function digits(canvas, left, top, value, color) {
     if (glyph) {
       for (let row = 0; row < 5; row++) {
         for (let column = 0; column < 3; column++) {
-          if (glyph[row] & (4 >> column)) {
-            canvas.block(x + column, top + row, x + column + 1, top + row + 1, color)
-          }
+          if (glyph[row] & (4 >> column)) canvas.set(x + column, top + row, color)
         }
       }
     }
@@ -525,7 +369,7 @@ class ServiceDashboard {
   constructor() {
     this.width = 80
     this.height = 24
-    this.canvas = new Canvas()
+    this.canvas = pictures.create()
     this.layout = null // where each part is; null until the first resize
     this.frame = '' // the picture, as update() left it for view()
 
@@ -740,12 +584,12 @@ class ServiceDashboard {
   _layout() {
     const columns = this.width
     const rows = this.height
-    this.canvas.resize(columns, rows)
+    this.canvas.setSize(columns, rows)
     const side = columns >= 150 ? 58 : 0
     const list = rows >= 36 ? 9 : rows >= 30 ? 7 : 0
     // The requests in flight get three rows when the chart can spare them.
     const stream = rows >= 34 ? 3 : 0
-    const screen = { x: 0, y: 0, columns, rows }
+    const screen = { x: 0, y: 0, width: columns, height: rows }
     const [header, top, , flow, , middle, , bottom, footer] = split(screen, true, [
       2,
       7,
@@ -757,23 +601,23 @@ class ServiceDashboard {
       list,
       1
     ])
-    const inset = (rect) => ({ ...rect, x: 1, columns: Math.max(0, columns - 2) })
+    const inset = (rect) => ({ ...rect, x: 1, width: Math.max(0, columns - 2) })
     const shown = columns >= 110 ? 4 : columns >= 60 ? 2 : 1
     const beside = side ? [-1, side] : [-1]
     const [chart, right] = split(inset(middle), false, beside, 1)
     const [deploys, lower] = split(inset(bottom), false, beside, 1)
     // Beside the chart, the week when the regions have room below, and the regions when they don't.
-    const week = right && lower && list && right.rows >= 11 ? right : null
+    const week = right && lower && list && right.height >= 11 ? right : null
     const places = week ? lower : right
     this.layout = {
       header,
       footer,
-      body: inset({ ...top, rows: footer.y - top.y }),
+      body: inset({ ...top, height: footer.y - top.y }),
       cards: split(inset(top), false, Array(shown).fill(-1), 1),
       band: stream ? inset(flow) : null,
       chart,
       week,
-      places: places && places.rows > 4 ? places : null,
+      places: places && places.height > 4 ? places : null,
       deploys: list ? deploys : null
     }
   }
@@ -798,7 +642,7 @@ class ServiceDashboard {
     const columns = this.width
     canvas.clear()
     edgeCount = 0
-    canvas.block(body.x, body.y * 2, body.x + body.columns, (body.y + body.rows) * 2, 0)
+    canvas.fill(body.x, body.y * 2, body.width, body.height * 2, 0)
 
     cards.forEach((rect, index) => this._cardPixels(rect, this.metrics[index]))
     if (band) this._flowPixels(band)
@@ -833,7 +677,7 @@ class ServiceDashboard {
     if (deploys) this._deployText(deploys)
     canvas.text(2, footer.y, 'Move the pointer over a chart · q quits', LOOK.bareFaint)
 
-    this.frame = canvas.rows().join('\n')
+    this.frame = canvas.view()
   }
 
   _cardPixels(rect, item) {
@@ -845,9 +689,9 @@ class ServiceDashboard {
     digits(canvas, rect.x + 2, (rect.y + 3) * 2, item.value, WHITE)
     const left = rect.x + 25
     // A column short of the card's edge, so the line stays inside its cut corners.
-    const width = rect.x + rect.columns - 1 - left
+    const width = rect.x + rect.width - 1 - left
     const top = (rect.y + 2) * 2
-    const height = (rect.y + rect.rows) * 2 - top
+    const height = (rect.y + rect.height) * 2 - top
     // Narrower than this, a sparkline is a few faint blocks rather than a line: leave it out.
     if (width < 8) return
     let low = Infinity
@@ -874,7 +718,7 @@ class ServiceDashboard {
     const change = before ? ((now - before) / before) * 100 : 0
     const delta = `${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}%`
     const good = change >= 0 === item.up
-    const x = rect.x + rect.columns - delta.length - 2
+    const x = rect.x + rect.width - delta.length - 2
     canvas.text(x, rect.y + 1, delta, good ? LOOK.green : LOOK.red, rect)
   }
 
@@ -885,7 +729,7 @@ class ServiceDashboard {
     const rate = around(this.requests.history, 0)
     this.served += (rate * this.delta) / 1000
     const left = rect.x + 1
-    const width = rect.columns - 2
+    const width = rect.width - 2
     const top = (rect.y + 1) * 2 + 1
     // The busier it is, the more of the dots are on their way.
     const busy = Math.min(FLOW, Math.round((rate / 2400) * FLOW))
@@ -902,7 +746,7 @@ class ServiceDashboard {
       const head = left + Math.floor(at * width)
       const tail = 2 + Math.floor(this.flowSpeed[index] * 7)
       for (let back = 0; back <= tail; back++) {
-        canvas.dot(head - back, y, color, back === 0 ? 1 : 0.5 * (1 - back / (tail + 1)) ** 2)
+        canvas.set(head - back, y, color, back === 0 ? 1 : 0.5 * (1 - back / (tail + 1)) ** 2)
       }
     }
   }
@@ -910,7 +754,7 @@ class ServiceDashboard {
   _flowText(rect) {
     const canvas = this.canvas
     canvas.text(rect.x + 2, rect.y, 'Live requests', LOOK.bold, rect)
-    if (rect.columns > 70) {
+    if (rect.width > 70) {
       canvas.text(rect.x + 17, rect.y, '● served', LOOK.blue, rect)
       canvas.text(rect.x + 27, rect.y, '● cached', LOOK.teal, rect)
       canvas.text(rect.x + 37, rect.y, '● slow', LOOK.amber, rect)
@@ -918,7 +762,7 @@ class ServiceDashboard {
     }
     const total = commas(Math.floor(this.served))
     const today = ' today'
-    const right = rect.x + rect.columns - 2
+    const right = rect.x + rect.width - 2
     canvas.text(right - today.length, rect.y, today, LOOK.faint, rect)
     canvas.text(right - today.length - total.length, rect.y, total, LOOK.bold, rect)
   }
@@ -933,9 +777,9 @@ class ServiceDashboard {
     const { plot, marks, requests, hits, pointer } = this
     panel(canvas, rect)
     plot.left = rect.x + 8
-    plot.width = rect.columns - 10
+    plot.width = rect.width - 10
     plot.top = (rect.y + 3) * 2
-    plot.height = (rect.rows - 6) * 2
+    plot.height = (rect.height - 6) * 2
     plot.at = -1
     const { left, top, width, height } = plot
     if (width < 8 || height < 6) {
@@ -975,8 +819,8 @@ class ServiceDashboard {
     glow(canvas, left + at, marks.upper, 4, WHITE, 0.45, inside)
     glow(canvas, left + at, marks.lower, 4, WHITE, 0.45, inside)
     plot.tipX = at + 28 < width ? left + at + 3 : left + at - 26
-    plot.tipY = Math.max(rect.y + 3, Math.min(rect.y + rect.rows - 8, (marks.upper >> 1) - 5))
-    canvas.block(plot.tipX, plot.tipY * 2, plot.tipX + 24, (plot.tipY + 4) * 2, RAISED)
+    plot.tipY = Math.max(rect.y + 3, Math.min(rect.y + rect.height - 8, (marks.upper >> 1) - 5))
+    canvas.fill(plot.tipX, plot.tipY * 2, 24, 8, RAISED)
   }
 
   _chartText(rect) {
@@ -984,7 +828,7 @@ class ServiceDashboard {
     const { plot, marks, requests, hits, ticks } = this
     canvas.text(rect.x + 2, rect.y + 1, 'Edge requests', LOOK.bold, rect)
     canvas.text(rect.x + 17, rect.y + 1, 'per second', LOOK.faint, rect)
-    const legend = rect.x + rect.columns - 27
+    const legend = rect.x + rect.width - 27
     if (legend > rect.x + 30) {
       canvas.text(legend, rect.y + 1, '●', LOOK.blue)
       canvas.text(legend + 2, rect.y + 1, 'Requests', LOOK.muted)
@@ -999,21 +843,21 @@ class ServiceDashboard {
       canvas.text(left - label.length - 1, y, label, LOOK.faint)
     }
     // A time under every tenth second, sliding with the chart.
-    const axis = { x: left, y: rect.y + rect.rows - 2, columns: width, rows: 1 }
+    const axis = { x: left, y: rect.y + rect.height - 2, width, height: 1 }
     for (let back = 0; back < width; back++) {
       const tickAt = ticks - 1 - back
       if (tickAt % 40 === 0 && back >= 3 && width - 1 - back >= 4) {
         canvas.text(left + width - 5 - back, axis.y, stamp(tickAt), LOOK.faint, axis)
       }
     }
-    canvas.mark(left + width - 1, marks.edge >> 1, '●', WHITE)
+    mark(canvas, left + width - 1, marks.edge >> 1, '●', WHITE)
     if (plot.at < 0) return
     // The pointer's hairline, a dot on each curve, and what they read.
     for (let row = top / 2; row < (top + height) / 2; row++) {
-      canvas.mark(left + plot.at, row, '│', 0x6f6f8c)
+      mark(canvas, left + plot.at, row, '│', 0x6f6f8c)
     }
-    canvas.mark(left + plot.at, marks.upper >> 1, '●', WHITE)
-    canvas.mark(left + plot.at, marks.lower >> 1, '●', WHITE)
+    mark(canvas, left + plot.at, marks.upper >> 1, '●', WHITE)
+    mark(canvas, left + plot.at, marks.lower >> 1, '●', WHITE)
     const back = width - 1 - plot.at
     const total = this._sample(requests.history, back)
     const answered = this._sample(hits, back)
@@ -1035,8 +879,8 @@ class ServiceDashboard {
     const canvas = this.canvas
     const { grid, pointer } = this
     panel(canvas, rect)
-    grid.days = Math.max(0, Math.min(DAYS.length, Math.floor((rect.rows - 5) / 2)))
-    grid.buckets = Math.max(0, Math.min(BUCKETS, Math.floor((rect.columns - 8) / 4)))
+    grid.days = Math.max(0, Math.min(DAYS.length, Math.floor((rect.height - 5) / 2)))
+    grid.buckets = Math.max(0, Math.min(BUCKETS, Math.floor((rect.width - 8) / 4)))
     grid.left = rect.x + 7
     grid.top = (rect.y + 3) * 2
     grid.day = -1
@@ -1049,7 +893,7 @@ class ServiceDashboard {
         const day = first + row
         const today = day === DAYS.length - 1
         if (today && bucket > NOW) {
-          canvas.block(x, y, x + 3, y + 3, GRID)
+          canvas.fill(x, y, 3, 3, GRID)
           continue
         }
         let color = warmth(this.heat[day * BUCKETS + bucket])
@@ -1066,15 +910,15 @@ class ServiceDashboard {
           grid.bucket = bucket
           color = mix(color, WHITE, 0.45)
         }
-        canvas.block(x, y, x + 3, y + 3, color)
+        canvas.fill(x, y, 3, 3, color)
       }
     }
     // Less to more, in the title's row, unless the pointer's cell reads there.
-    if (grid.day < 0 && rect.columns >= 50) {
-      const left = rect.x + rect.columns - 22
+    if (grid.day < 0 && rect.width >= 50) {
+      const left = rect.x + rect.width - 22
       for (let step = 0; step < 5; step++) {
         const x = left + step * 3
-        canvas.block(x, (rect.y + 1) * 2, x + 2, (rect.y + 2) * 2, warmth(step / 4))
+        canvas.fill(x, (rect.y + 1) * 2, 2, 2, warmth(step / 4))
       }
     }
   }
@@ -1084,12 +928,12 @@ class ServiceDashboard {
     const grid = this.grid
     canvas.text(rect.x + 2, rect.y + 1, 'Requests by hour', LOOK.bold, rect)
     const first = DAYS.length - grid.days
-    const right = rect.x + rect.columns
+    const right = rect.x + rect.width
     if (grid.day >= 0) {
       const value = this.heat[grid.day * BUCKETS + grid.bucket]
       const note = `${DAYS[grid.day]} ${two(grid.bucket * 2)}:00 · ${(value * 9.6).toFixed(1)}M`
       canvas.text(right - note.length - 2, rect.y + 1, note, LOOK.muted, rect)
-    } else if (rect.columns >= 50) {
+    } else if (rect.width >= 50) {
       canvas.text(right - 27, rect.y + 1, 'less', LOOK.faint, rect)
       canvas.text(right - 6, rect.y + 1, 'more', LOOK.faint, rect)
     }
@@ -1106,12 +950,12 @@ class ServiceDashboard {
     panel(this.canvas, rect)
     this.regions.forEach((place, index) => {
       const row = rect.y + 2 + index
-      if (row >= rect.y + rect.rows - 1) return
+      if (row >= rect.y + rect.height - 1) return
       const load = place.base + 0.2 * Math.sin(this.ticks / place.period + index)
       place.load.to(Math.max(0.05, Math.min(0.97, load)))
       const value = place.load.at(this.time)
       const color = value > 0.8 ? RED : value > 0.66 ? AMBER : BLUE
-      bar(this.canvas, rect.x + 8, row * 2 + 1, rect.columns - 24, value, color)
+      bar(this.canvas, rect.x + 8, row * 2 + 1, rect.width - 24, value, color)
     })
   }
 
@@ -1119,12 +963,12 @@ class ServiceDashboard {
     const canvas = this.canvas
     canvas.text(rect.x + 2, rect.y + 1, 'Regions', LOOK.bold, rect)
     const note = 'load · latency'
-    canvas.text(rect.x + rect.columns - note.length - 2, rect.y + 1, note, LOOK.faint, rect)
+    canvas.text(rect.x + rect.width - note.length - 2, rect.y + 1, note, LOOK.faint, rect)
     this.regions.forEach((place, index) => {
       const row = rect.y + 2 + index
-      if (row >= rect.y + rect.rows - 1) return
+      if (row >= rect.y + rect.height - 1) return
       const value = place.load.at(this.time)
-      const right = rect.x + rect.columns
+      const right = rect.x + rect.width
       canvas.text(rect.x + 2, row, place.name, LOOK.plain, rect)
       canvas.text(right - 14, row, `${Math.round(value * 100)}%`.padStart(4), LOOK.muted, rect)
       const ping = `${Math.round(place.ping + value * 14)} ms`
@@ -1134,11 +978,11 @@ class ServiceDashboard {
 
   _deployPixels(rect) {
     panel(this.canvas, rect)
-    this.deployments.slice(0, rect.rows - 3).forEach((item, index) => {
+    this.deployments.slice(0, rect.height - 3).forEach((item, index) => {
       const done = this._progress(item)
-      if (done >= 0 && rect.columns > 100) {
+      if (done >= 0 && rect.width > 100) {
         const y = (rect.y + 2 + index) * 2 + 1
-        bar(this.canvas, rect.x + rect.columns - 28, y, 16, done, AMBER)
+        bar(this.canvas, rect.x + rect.width - 28, y, 16, done, AMBER)
       }
     })
   }
@@ -1146,9 +990,9 @@ class ServiceDashboard {
   _deployText(rect) {
     const canvas = this.canvas
     canvas.text(rect.x + 2, rect.y + 1, 'Deployments', LOOK.bold, rect)
-    const wide = rect.columns > 100
-    const right = rect.x + rect.columns
-    this.deployments.slice(0, rect.rows - 3).forEach((item, index) => {
+    const wide = rect.width > 100
+    const right = rect.x + rect.width
+    this.deployments.slice(0, rect.height - 3).forEach((item, index) => {
       const y = rect.y + 2 + index
       const since = this.ticks - item.at
       if (this._progress(item) >= 0) {
@@ -1168,13 +1012,13 @@ class ServiceDashboard {
         canvas.text(rect.x + 27, y, item.branch, LOOK.blue, rect)
         canvas.text(rect.x + 47, y, item.commit, LOOK.faint, rect)
         // Up to a gap before the build's bar, cut with an ellipsis rather than mid-word.
-        canvas.text(rect.x + 57, y, truncate(item.message, rect.columns - 90), LOOK.muted, rect)
+        canvas.text(rect.x + 57, y, truncate(item.message, rect.width - 90), LOOK.muted, rect)
       }
     })
   }
 }
 
-module.exports = { ServiceDashboard, Canvas }
+module.exports = { ServiceDashboard }
 
 // `mouse: 'all'` reports the pointer moving with no button held.
 if (require.main === module) {

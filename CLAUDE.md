@@ -178,6 +178,30 @@ Concrete consequences for a larger app:
   as content changes; a box pinned to the pane width keeps its right border on
   the screen edge. Short/blank lines pad out to the width.
 
+## Pictures: the canvas
+
+For what text can't say — a chart, a heat map, a gradient — draw on a `canvas`:
+pixels two to a cell, with text over them ([docs](docs/canvas.md)). It is a leaf
+like any other block: `view()` is exactly `height` lines of `width` cells, so it
+joins with the `style` helpers and can't push the layout around.
+
+- **Draw in `update`, keep the string.** `canvas.view()` builds the whole
+  picture on every call. Call it once where you draw, store the result, and
+  return that from `view()`.
+- **Size it from the layout.** On `resize`, measure the chrome, `setSize` the
+  canvas to what is left, and redraw: a new size starts the picture again.
+- **Only pictures need pixels.** A table, a list or a status line beside a
+  chart is still a `table`, a `list` or a styled string, joined next to the
+  canvas. Draw text _on_ the canvas only where it sits over the picture
+  (labels, axes, a tooltip).
+- **Text on a canvas is plain.** `text()` takes a string and an ink and drops
+  escape sequences, so another component's styled output can't be written onto
+  it. Join it beside the canvas instead.
+- **Shade through `pixels`.** A picture that colors every pixel every frame
+  should write the `Int32Array` directly; `set()` is a call per pixel.
+- **Colors are numbers** (`0xRRGGBB`), not the names and `#hex` strings `style`
+  takes, and they are written as 24-bit color.
+
 ## Text, width, and ANSI (measure visible cells, never `.length`)
 
 Once you add color and borders, naive string math breaks. bare-tui's `style`
