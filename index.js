@@ -44,7 +44,7 @@ const focus = require('./components/focus')
 
 module.exports = {
   Program,
-  ...commands, // quit, repaint, batch, sequence, tick, every, suspend
+  ...commands, // quit, repaint, batch, sequence, tick, every, frame, suspend
   KeyMsg: messages.KeyMsg,
   key, // key.matches(msg, ...chords | bindings), key.binding({ keys, help })
   ansi,

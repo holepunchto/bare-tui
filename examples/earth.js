@@ -17,11 +17,11 @@
 //     per row made from both.
 //   - The picture is made in update(), once per tick, and view() only returns
 //     it. view() runs for every Msg that is drawn, changed anything or not.
-//   - The frame clock is a Cmd: `every`, re-issued after each tick. The scene
+//   - The frame clock is a Cmd: `frame`, re-issued after each tick. The scene
 //     moves by the time between two ticks, not by how many there were.
 //   - A terminal says when a key goes down, never when it comes up, so an
 //     arrow counts as held for a moment after its last press or repeat.
-const { Program, quit, every, key, style } = require('..')
+const { Program, quit, frame, key, style } = require('..')
 
 // Land, in bands of 5° from the north pole: the longitudes each stretch of it runs between.
 const LAND = [
@@ -445,7 +445,6 @@ const TITLE =
 const KEYS = '  ←→ turn · space pauses · q quits'
 
 const FPS = 30
-const FRAME = 1000 / FPS
 // How fast the globe turns: by itself, and with an arrow held. Radians a millisecond.
 const SPIN = 0.00005
 const STEER = 0.0016
@@ -496,11 +495,10 @@ class Earth {
     return this._tick()
   }
 
-  // The frame clock. `every` fires on the next thirtieth of a second by the
-  // wall clock, so re-issuing it after each tick neither drifts nor lets one
-  // slow frame delay the rest: a tick that has been missed is simply skipped.
+  // The frame clock: the next frame is due a thirtieth of a second after the
+  // last was due, or at once if drawing has fallen behind.
   _tick() {
-    return every(FRAME, (date) => ({ type: 'earth.tick', at: date.getTime() }))
+    return frame(FPS, (date) => ({ type: 'earth.tick', at: date.getTime() }))
   }
 
   update(msg) {

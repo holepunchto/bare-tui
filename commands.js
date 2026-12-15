@@ -67,11 +67,11 @@ function suspend(fn) {
 // each whole second rather than one second after it happened to start. Keeps
 // repeated timers from drifting. Re-issue from update() to keep it going.
 //
-// It resolves once per boundary and never ahead of it, which is what lets a
-// re-issued every(1000 / 60, ...) serve as a frame clock. Timers count whole
+// It resolves once per boundary and never ahead of it. Timers count whole
 // milliseconds, so the wait is rounded up, and one that still comes back early
 // waits out the rest: a Cmd that resolved just short of its boundary would be
 // re-issued with a sliver of the period still to run, and fire again at once.
+// (For an animation use frame(), below: a boundary missed is a frame lost.)
 function every(ms, fn) {
   if (!(ms > 0)) ms = 1
   return () =>
@@ -91,4 +91,50 @@ function every(ms, fn) {
     })
 }
 
-module.exports = { quit, repaint, batch, sequence, tick, every, suspend }
+// The next frame of an animation, for a loop that re-issues it from update():
+//
+//   _tick() {
+//     return frame(60, (date) => ({ type: 'app.frame', at: date.getTime() }))
+//   }
+//
+// Frames are due a period apart, counted from when the last one was due rather
+// than from when it fired or when this was asked for, so they neither drift nor
+// bunch up. A loop that has fallen behind — its frame took longer than the
+// period — gets the next one at once, and the count starts again from there.
+// That is the difference from every(): waiting for the next boundary turns an
+// 18ms frame at 60fps into 30 frames a second, where this gives 53.
+//
+// The schedule is kept per rate, here rather than by the caller, so the Cmd
+// stays a plain function, and loops at the same rate tick together and are
+// drawn as one frame.
+const schedules = new Map() // period -> when the last frame handed out is due
+
+function frame(fps, fn) {
+  const period = fps > 0 ? 1000 / fps : 1000 / 60
+  return () =>
+    new Promise((resolve) => {
+      const now = Date.now()
+      let due = schedules.get(period) ?? 0
+      if (due <= now) {
+        // The last frame has gone out: the next is a period on from it, or now
+        // if that has passed as well.
+        due = Math.max(due + period, now)
+      } else if (due - now > period) {
+        // Nothing is ever due more than a period out. The clock stepped back.
+        due = now + period
+      }
+      // Otherwise another loop is already waiting on this frame; join it.
+      schedules.set(period, due)
+
+      const check = () => {
+        const left = due - Date.now()
+        // As in every(): a timer back early waits out the rest, and a clock
+        // stepping back is not waited for.
+        if (left > 0 && left < period) setTimeout(check, Math.ceil(left))
+        else resolve(fn ? fn(new Date()) : null)
+      }
+      setTimeout(check, Math.max(0, Math.ceil(due - now)))
+    })
+}
+
+module.exports = { quit, repaint, batch, sequence, tick, every, frame, suspend }

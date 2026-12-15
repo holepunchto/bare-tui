@@ -107,12 +107,13 @@ Run it with `bare counter.js`. The `Program` puts the terminal into raw mode, en
 A **command** (`Cmd`) is a function `() => Msg | Promise<Msg> | null`. The runtime runs it _off_ the update path and feeds whatever message it returns back into `update`. This is how you do anything asynchronous — timers, file or network I/O, talking to a worker — without blocking the UI.
 
 ```js
-const { quit, repaint, batch, sequence, tick, every, suspend } = require('bare-tui')
+const { quit, repaint, batch, sequence, tick, every, frame, suspend } = require('bare-tui')
 
 quit // a Cmd that quits the program
 repaint // a Cmd that forces a full repaint of the screen
 tick(1000, () => ({ type: 'tick' })) // fire a Msg after 1s
 every(1000, () => ({ type: 'tick' })) // fire on the wall-clock second
+frame(60, () => ({ type: 'frame' })) // fire when an animation's next frame is due
 batch(cmdA, cmdB) // run several Cmds concurrently
 sequence(cmdA, cmdB) // run several Cmds in order
 suspend(fn) // drop the TUI, run fn() with the real terminal, then resume
@@ -160,26 +161,28 @@ Each frame is written as one synchronized update (DEC mode 2026), so a terminal 
 
 ## Animation
 
-The runtime draws a message as soon as nothing else is waiting, and holds one back only if a frame went out less than a frame ago — 60 a second by default, set with the `fps` option. A burst (a paste, a batch of results) is drawn once, whole.
-
-To animate, re-issue `every` as a frame clock. It ticks on wall-clock boundaries, once per period, so it doesn't drift, and it hands you the time to move the scene by:
+To animate, re-issue `frame` from `update`. Each frame is due a period after the last one was due, so the loop neither drifts nor bunches up, and a loop that has fallen behind gets its next frame at once:
 
 ```js
-const frame = () => every(1000 / 60, (date) => ({ type: 'frame', at: date.getTime() }))
+const next = () => frame(60, (date) => ({ type: 'frame', at: date.getTime() }))
 
 init() {
-  return frame()
+  return next()
 }
 update(msg) {
   if (msg.type === 'frame') {
-    this.advance(Math.min(100, msg.at - this.last)) // by elapsed time, not tick count
+    // Move by the time that has passed, not by one step: frames run late.
+    const delta = this.last === null ? 0 : Math.min(100, msg.at - this.last)
     this.last = msg.at
-    this.frame = this.draw() // make the picture here; view() just returns it
-    return [this, frame()]
+    this.advance(delta)
+    this.picture = this.draw() // make the picture here; view() just returns it
+    return [this, next()]
   }
   ...
 }
 ```
+
+The runtime draws a message as soon as nothing else is waiting, so a frame is on the screen as its tick lands. What it limits is the rate: messages that keep arriving faster than `fps` (a Program option, 60 by default) share frames, and a burst — a paste, a batch of results — is drawn once, whole.
 
 [`examples/earth.js`](examples/earth.js) and [`examples/service-dashboard.js`](examples/service-dashboard.js) draw a full screen of pixels this way, at 30 and 60 frames a second.
 

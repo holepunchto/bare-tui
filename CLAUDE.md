@@ -100,34 +100,40 @@ Other Cmd notes:
   renderer has drawn to the terminal; resize, `suspend` and (with `focus: true`)
   focus-in already repaint on their own.
 - `tick(ms, fn)` is a relative delay; `every(ms, fn)` aligns to the wall clock
-  so repeated timers don't drift. Re-issue from `update` to repeat.
+  so repeated timers don't drift; `frame(fps, fn)` paces an animation (see
+  below). Re-issue from `update` to repeat.
 - Errors thrown in a Cmd arrive as `{ type: 'error', error }` — handle them in
   `update` rather than letting the loop crash.
 
 ## Animation
 
-A frame clock is a re-issued `every`. It ticks on wall-clock boundaries, once
-per period, so it neither drifts nor bunches up behind a slow frame:
+A frame clock is a re-issued `frame`. Each frame is due a period after the last
+one was due, so the loop neither drifts nor bunches up, and a loop that has
+fallen behind gets its next frame at once:
 
 ```js
 _tick() {
-  return every(1000 / 60, (date) => ({ type: 'app.frame', at: date.getTime() }))
+  return frame(60, (date) => ({ type: 'app.frame', at: date.getTime() }))
 }
 ```
 
-- **Move the scene by elapsed time, not by tick count.** Ticks run late (a slow
-  frame, a busy terminal) and are skipped whole once the loop is a period
-  behind. Advance by `msg.at - this.last`, and clamp it (100ms is plenty) so a
-  `suspend` or a stopped process doesn't play out all at once on return.
+- **Move the scene by elapsed time, not by tick count.** Frames run late (a slow
+  frame, a busy terminal). Advance by `msg.at - this.last` — with `last`
+  starting out `null`, or the first frame moves by `NaN` — and clamp it (100ms
+  is plenty) so a `suspend` or a stopped process doesn't play out all at once
+  on return.
 - **Make the picture in `update`, and have `view` return the string.** `view()`
   runs for every Msg that gets a frame, including the ones that changed
   nothing. Rebuilding a screen of pixels there, or even re-joining its rows,
   is paid on every keystroke and pointer report.
 - **Leave `fps` alone.** The Program draws a Msg the moment nothing else is
-  queued and holds back only what arrives within a frame of the last, so a
-  60Hz tick gets all 60 of its frames. `fps: 0` is for tests: it renders once
-  per Msg, so a paste of 250 characters is 250 full renders.
-- **A loop you can stop needs the run id** from the section above: `every`
+  queued, and only limits the rate, so a 60Hz loop gets all 60 of its frames.
+  `fps: 0` is for tests: it renders once per Msg, so a paste of 250 characters
+  is 250 full renders.
+- **`every` is for the wall clock, not for frames.** It waits for the next
+  boundary, so a frame that takes 18ms at 60fps is drawn 30 times a second,
+  where `frame` manages 53. Keep it for a clock face or a once-a-second sample.
+- **A loop you can stop needs the run id** from the section above: `frame`
   can't be cancelled, so the tick in flight when you pause still lands.
 
 ## Layout that survives the diff renderer

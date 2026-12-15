@@ -22,8 +22,8 @@
 //     once per tick. view() returns the string that left.
 //   - The pointer arrives as mouse Msgs (`mouse: 'all'`, for motion with no
 //     button held). They only say where it is; the next tick draws it.
-//   - The frame clock is a Cmd: `every`, re-issued after each tick.
-const { Program, quit, every, key } = require('..')
+//   - The frame clock is a Cmd: `frame`, re-issued after each tick.
+const { Program, quit, frame, key } = require('..')
 
 // ── the canvas ─────────────────────────────────────────────────────────────
 //
@@ -518,7 +518,6 @@ function warmth(value) {
 }
 
 const FPS = 60
-const FRAME = 1000 / FPS
 // The most time one tick may stand for: a late one moves the scene a step, not all at once.
 const STEP = 100
 
@@ -601,11 +600,10 @@ class ServiceDashboard {
     return this._tick()
   }
 
-  // The frame clock. `every` fires on the next sixtieth of a second by the
-  // wall clock, so re-issuing it after each tick neither drifts nor lets one
-  // slow frame delay the rest: a tick that has been missed is simply skipped.
+  // The frame clock: the next frame is due a sixtieth of a second after the
+  // last was due, or at once if drawing has fallen behind.
   _tick() {
-    return every(FRAME, (date) => ({ type: 'dashboard.tick', at: date.getTime() }))
+    return frame(FPS, (date) => ({ type: 'dashboard.tick', at: date.getTime() }))
   }
 
   update(msg) {
