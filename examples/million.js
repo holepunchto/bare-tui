@@ -14,7 +14,7 @@
 //
 //   - Only the rows on screen are made into strings. The model keeps where the
 //     window starts, and a frame costs the same at a hundred lines as at a
-//     million.
+//     million. A thumb in the last column says where in the list that is.
 //   - The list is never copied or joined. `viewport.setContent` wants one
 //     string and `list` filters every item on every keystroke, which a million
 //     lines can't afford, so the example keeps its own window: see Million.
@@ -285,6 +285,7 @@ const MUTED = style().faint(true)
 const PROMPT = style().foreground('cyan').bold(true).render('❯')
 const PLACEHOLDER = 'Filter a million lines · a capital letter matches case'
 const HINT = '↑↓ pgup pgdn home end · esc clear · ctrl+c quit'
+const THUMB = '┃'
 
 // As much of a line as fits in `width` cells, as plain text: a log line has no
 // styling of its own, so it can be cut here and styled after. (A real log's
@@ -502,15 +503,27 @@ class Million {
       this.follow = true
     }
 
+    // Where the window is in the list: a thumb in the last column, as tall as
+    // the share of the list in view and no shorter than a row, when there is
+    // more than fits. The lines give it that column.
+    const bar = filter.count > this.rows && this.width >= 2
+    const across = bar ? this.width - 1 : this.width
+    const thumb = bar ? Math.max(1, Math.round((this.rows * this.rows) / filter.count)) : 0
+    const top = bar ? Math.round(((this.rows - thumb) * this.offset) / end) : 0
+
     const out = [this._header()]
     for (let row = 0; row < this.rows; row++) {
       const at = this.offset + row
+      let line = '' // short of lines, the row is still there, empty
       if (at < filter.count) {
         const index = filter.at(at)
-        out.push(paint(log.lines[index], filter.query, log.levels[index], this.width))
-      } else {
-        out.push('') // short of lines: the row is still there, empty
+        line = paint(log.lines[index], filter.query, log.levels[index], across)
       }
+      // Only the thumb's rows are padded out to it.
+      if (row >= top && row < top + thumb) {
+        line += ' '.repeat(across - style.width(line)) + THUMB
+      }
+      out.push(line)
     }
     out.push(this._footer())
     this.frame = out.join('\n')
